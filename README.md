@@ -2,6 +2,8 @@
 
 A collaborative planning app for extended family trips to Asia. Share one link with every family so they can submit their:
 
+**Live App:** https://asia-family-trip-planner-300008154743.us-west1.run.app
+
 - **Family size & children's ages**
 - **Travel timeline & availability** (with an automatic schedule overlap chart!)
 - **Preferred destinations & must-do activities**
