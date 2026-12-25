@@ -1,14 +1,16 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// All reads and writes to /familyResponses, /tripSettings, and /organizerSessions
-// are performed exclusively by the backend Express API (server.js) using the Firebase Admin SDK
-// after validating the family invite code (or organizer session token) and per-response edit tokens.
+// All reads and writes to /familyResponses, /tripSettings, /organizerSessions,
+// and /tripComments are performed exclusively by the backend Express API (server.js)
+// using the Firebase Admin SDK after validating the family invite code (or organizer
+// session token) and per-item edit tokens.
 //
 // Access Matrix:
 // familyResponses:   client get/list/create/update/delete -> denied (server-only via Admin SDK)
 // tripSettings:      client get/list/create/update/delete -> denied (server-only via Admin SDK)
 // organizerSessions: client get/list/create/update/delete -> denied (server-only via Admin SDK)
+// tripComments:      client get/list/create/update/delete -> denied (server-only via Admin SDK)
 // catch-all:         client read/write -> denied
 
 service cloud.firestore {
@@ -22,6 +24,10 @@ service cloud.firestore {
     }
 
     match /organizerSessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    match /tripComments/{commentId} {
       allow read, write: if false;
     }
 

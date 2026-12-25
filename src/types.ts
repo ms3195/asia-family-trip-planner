@@ -9,6 +9,21 @@ export interface LocationDateConstraint {
   note: string;
 }
 
+export interface ItineraryLeg {
+  id: string;
+  location: string;
+  startDate: string;
+  endDate: string;
+  note: string;
+}
+
+export interface TripComment {
+  id: string;
+  authorName: string;
+  message: string;
+  createdAt: string;
+}
+
 export interface FamilyResponse {
   id: string;
   familyName: string;
@@ -42,6 +57,8 @@ export interface PublicTripSettings {
   subtitle: string;
   targetWindowLabel: string;
   rsvpDeadline: string;
+  expectedFamilies: string[];
+  itineraryLegs: ItineraryLeg[];
   hasInviteCode: boolean;
   organizerConfigured: boolean;
 }

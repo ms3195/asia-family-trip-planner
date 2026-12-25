@@ -1,4 +1,9 @@
-import type { FamilyResponseInput, LocationDateConstraint, PublicTripSettings } from './types';
+import type {
+  FamilyResponseInput,
+  ItineraryLeg,
+  LocationDateConstraint,
+  PublicTripSettings,
+} from './types';
 
 export const DEFAULT_TRIP_SETTINGS: PublicTripSettings = {
   title: 'Asia Family Vacation Planner',
@@ -6,6 +11,8 @@ export const DEFAULT_TRIP_SETTINGS: PublicTripSettings = {
     'Enter your family invite code to share your available dates, required dates by location, activities, travel needs, and kid or home-stay requirements.',
   targetWindowLabel: 'Summer 2027',
   rsvpDeadline: '',
+  expectedFamilies: [],
+  itineraryLegs: [],
   hasInviteCode: true,
   organizerConfigured: false,
 };
@@ -71,19 +78,41 @@ export const CHILD_STAY_OPTIONS = [
   { id: 'near_transit', label: 'Short walk to subway / transit' },
 ] as const;
 
+export const YOUNG_KID_TRAVEL_HINTS = new Set(['stroller_friendly', 'car_seat']);
+export const YOUNG_KID_STAY_HINTS = new Set([
+  'bathtub',
+  'crib',
+  'high_chair',
+  'quiet_naps',
+  'child_safety',
+]);
+
 export const ACCOMMODATION_OPTIONS = [
   { value: 'airbnb', label: 'Airbnb / Whole Home', desc: 'Shared kitchen, living room & laundry' },
   { value: 'hotel', label: 'Hotel / Resort', desc: 'Daily housekeeping, breakfast & front desk' },
   { value: 'either', label: 'Either / Mix', desc: 'Happy with both depending on the city' },
 ] as const;
 
-export function createLocationDateRow(overrides?: Partial<LocationDateConstraint>): LocationDateConstraint {
+export function createLocationDateRow(
+  overrides?: Partial<LocationDateConstraint>
+): LocationDateConstraint {
   return {
     id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     location: '',
-    startDate: '2027-06-14',
-    endDate: '2027-06-20',
+    startDate: '',
+    endDate: '',
     required: true,
+    note: '',
+    ...overrides,
+  };
+}
+
+export function createItineraryLegRow(overrides?: Partial<ItineraryLeg>): ItineraryLeg {
+  return {
+    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    location: '',
+    startDate: '',
+    endDate: '',
     note: '',
     ...overrides,
   };

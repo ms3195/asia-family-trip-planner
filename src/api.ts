@@ -1,12 +1,16 @@
 import type {
   FamilyResponse,
   FamilyResponseInput,
+  ItineraryLeg,
   OrganizerTripSettings,
   PublicTripSettings,
+  TripComment,
 } from './types';
 
 const INVITE_CODE_KEY = 'asia_trip_invite_code';
 const EDIT_TOKENS_KEY = 'asia_trip_edit_tokens';
+const COMMENT_TOKENS_KEY = 'asia_trip_comment_tokens';
+const FORM_DRAFT_KEY = 'asia_trip_form_draft';
 const ORGANIZER_TOKEN_KEY = 'asia_trip_organizer_token';
 
 export function getSavedInviteCode(): string {
@@ -86,6 +90,86 @@ export function removeEditToken(responseId: string): void {
   }
 }
 
+export function getCommentTokens(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(COMMENT_TOKENS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCommentToken(commentId: string, token: string): void {
+  try {
+    const current = getCommentTokens();
+    current[commentId] = token;
+    localStorage.setItem(COMMENT_TOKENS_KEY, JSON.stringify(current));
+  } catch {
+    // ignore
+  }
+}
+
+export function removeCommentToken(commentId: string): void {
+  try {
+    const current = getCommentTokens();
+    delete current[commentId];
+    localStorage.setItem(COMMENT_TOKENS_KEY, JSON.stringify(current));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadFormDraft(): {
+  form: FamilyResponseInput;
+  adultsText: string;
+  childrenText: string;
+  tripDaysText: string;
+  savedAt: string;
+} | null {
+  try {
+    const raw = localStorage.getItem(FORM_DRAFT_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveFormDraft(draft: {
+  form: FamilyResponseInput;
+  adultsText: string;
+  childrenText: string;
+  tripDaysText: string;
+}): void {
+  try {
+    localStorage.setItem(
+      FORM_DRAFT_KEY,
+      JSON.stringify({ ...draft, savedAt: new Date().toISOString() })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function clearFormDraft(): void {
+  try {
+    localStorage.removeItem(FORM_DRAFT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function buildPersonalEditLink(
+  inviteCode: string,
+  responseId: string,
+  editToken: string
+): string {
+  const url = new URL(window.location.origin + window.location.pathname);
+  if (inviteCode) url.searchParams.set('code', inviteCode);
+  url.searchParams.set('edit', responseId);
+  url.searchParams.set('token', editToken);
+  return url.toString();
+}
+
 async function parseJson<T>(res: Response): Promise<T> {
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
@@ -156,6 +240,8 @@ export async function saveOrganizerSettings(
     targetWindowLabel: string;
     rsvpDeadline: string;
     inviteCode: string;
+    expectedFamilies: string[];
+    itineraryLegs: ItineraryLeg[];
   }
 ): Promise<OrganizerTripSettings> {
   const res = await fetch('/api/trip/settings', {
@@ -223,6 +309,49 @@ export async function deleteResponse(
   if (opts.editToken) headers['x-edit-token'] = opts.editToken;
   if (opts.sessionToken) headers.Authorization = `Bearer ${opts.sessionToken}`;
   const res = await fetch(`/api/responses/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers,
+  });
+  await parseJson<{ deleted: boolean }>(res);
+}
+
+export async function fetchComments(opts: {
+  inviteCode?: string;
+  sessionToken?: string;
+}): Promise<TripComment[]> {
+  const headers: Record<string, string> = {};
+  if (opts.inviteCode) headers['x-invite-code'] = opts.inviteCode;
+  if (opts.sessionToken) headers.Authorization = `Bearer ${opts.sessionToken}`;
+  const res = await fetch('/api/comments', { headers });
+  const data = await parseJson<{ comments: TripComment[] }>(res);
+  return data.comments;
+}
+
+export async function createComment(
+  authorName: string,
+  message: string,
+  opts: { inviteCode?: string; sessionToken?: string }
+): Promise<{ comment: TripComment; editToken: string }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (opts.inviteCode) headers['x-invite-code'] = opts.inviteCode;
+  if (opts.sessionToken) headers.Authorization = `Bearer ${opts.sessionToken}`;
+  const res = await fetch('/api/comments', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ authorName, message }),
+  });
+  return parseJson<{ comment: TripComment; editToken: string }>(res);
+}
+
+export async function deleteComment(
+  id: string,
+  opts: { inviteCode?: string; editToken?: string; sessionToken?: string }
+): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (opts.inviteCode) headers['x-invite-code'] = opts.inviteCode;
+  if (opts.editToken) headers['x-edit-token'] = opts.editToken;
+  if (opts.sessionToken) headers.Authorization = `Bearer ${opts.sessionToken}`;
+  const res = await fetch(`/api/comments/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers,
   });

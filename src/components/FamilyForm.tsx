@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Users,
   Calendar,
@@ -11,6 +11,7 @@ import {
   Plus,
   X,
   Trash2,
+  RotateCcw,
 } from 'lucide-react';
 import {
   ACCOMMODATION_OPTIONS,
@@ -18,9 +19,12 @@ import {
   CHILD_STAY_OPTIONS,
   LOCATION_SUGGESTIONS,
   TRAVEL_NEED_OPTIONS,
+  YOUNG_KID_STAY_HINTS,
+  YOUNG_KID_TRAVEL_HINTS,
   createDefaultFormInput,
   createLocationDateRow,
 } from '../constants';
+import { clearFormDraft, loadFormDraft, saveFormDraft } from '../api';
 import type { FamilyResponse, FamilyResponseInput, LocationDateConstraint } from '../types';
 
 interface FamilyFormProps {
@@ -46,6 +50,8 @@ export function FamilyForm({
   const [tripDaysText, setTripDaysText] = useState('12');
   const [newAge, setNewAge] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const hydratedRef = useRef(false);
 
   useEffect(() => {
     if (existingResponse) {
@@ -74,15 +80,58 @@ export function FamilyForm({
       setAdultsText(String(existingResponse.adultsCount));
       setChildrenText(String(existingResponse.childrenCount));
       setTripDaysText(String(existingResponse.preferredTripDays));
+      setDraftRestored(false);
     } else {
-      const defaults = createDefaultFormInput();
-      setForm(defaults);
-      setAdultsText(String(defaults.adultsCount));
-      setChildrenText(String(defaults.childrenCount));
-      setTripDaysText(String(defaults.preferredTripDays));
+      const savedDraft = loadFormDraft();
+      if (savedDraft && savedDraft.form) {
+        setForm({ ...createDefaultFormInput(), ...savedDraft.form });
+        setAdultsText(savedDraft.adultsText ?? String(savedDraft.form.adultsCount ?? 2));
+        setChildrenText(savedDraft.childrenText ?? String(savedDraft.form.childrenCount ?? 0));
+        setTripDaysText(savedDraft.tripDaysText ?? String(savedDraft.form.preferredTripDays ?? 12));
+        setDraftRestored(true);
+      } else {
+        const defaults = createDefaultFormInput();
+        setForm(defaults);
+        setAdultsText(String(defaults.adultsCount));
+        setChildrenText(String(defaults.childrenCount));
+        setTripDaysText(String(defaults.preferredTripDays));
+        setDraftRestored(false);
+      }
     }
     setErrorMsg(null);
+    hydratedRef.current = true;
   }, [existingResponse]);
+
+  // Auto-save drafts for new submissions
+  useEffect(() => {
+    if (!hydratedRef.current || existingResponse) return;
+    const isDirty =
+      Boolean(form.familyName.trim()) ||
+      Boolean(form.contactName.trim()) ||
+      form.locationDates.length > 0 ||
+      form.activities.length > 0 ||
+      form.travelNeeds.length > 0 ||
+      form.childAndStayNeeds.length > 0 ||
+      Boolean(form.extraNotes.trim());
+    if (!isDirty) return;
+    const t = setTimeout(() => {
+      saveFormDraft({ form, adultsText, childrenText, tripDaysText });
+    }, 450);
+    return () => clearTimeout(t);
+  }, [form, adultsText, childrenText, tripDaysText, existingResponse]);
+
+  const hasYoungKid = form.childrenAges.some((age) => age <= 4);
+
+  const handleClearDraft = () => {
+    clearFormDraft();
+    const defaults = createDefaultFormInput();
+    setForm(defaults);
+    setAdultsText(String(defaults.adultsCount));
+    setChildrenText(String(defaults.childrenCount));
+    setTripDaysText(String(defaults.preferredTripDays));
+    setDraftRestored(false);
+    setErrorMsg(null);
+  };
 
   const handleAddAge = () => {
     const num = Number(newAge);
@@ -235,6 +284,10 @@ export function FamilyForm({
       },
       existingResponse?.id ?? null
     );
+    if (!existingResponse) {
+      clearFormDraft();
+      setDraftRestored(false);
+    }
   };
 
   return (
@@ -260,6 +313,20 @@ export function FamilyForm({
               Submit for another family instead
             </button>
           )}
+        </div>
+      )}
+
+      {!existingResponse && draftRestored && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber/30 bg-amber-light px-4 py-3 text-xs font-medium text-ink">
+          <span>Your in-progress draft was automatically restored on this device.</span>
+          <button
+            type="button"
+            onClick={handleClearDraft}
+            className="inline-flex items-center gap-1 font-semibold text-amber hover:underline"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Clear draft
+          </button>
         </div>
       )}
 
@@ -341,10 +408,7 @@ export function FamilyForm({
               pattern="[0-9]*"
               placeholder="e.g., 2"
               value={adultsText}
-              onChange={(e) => {
-                const digits = e.target.value.replace(/[^0-9]/g, '');
-                setAdultsText(digits);
-              }}
+              onChange={(e) => setAdultsText(e.target.value.replace(/[^0-9]/g, ''))}
               className="input-field"
             />
           </div>
@@ -357,10 +421,7 @@ export function FamilyForm({
               pattern="[0-9]*"
               placeholder="e.g., 0"
               value={childrenText}
-              onChange={(e) => {
-                const digits = e.target.value.replace(/[^0-9]/g, '');
-                setChildrenText(digits);
-              }}
+              onChange={(e) => setChildrenText(e.target.value.replace(/[^0-9]/g, ''))}
               className="input-field"
             />
           </div>
@@ -369,12 +430,12 @@ export function FamilyForm({
             <label className="mb-1.5 block text-xs font-semibold text-ink">Add Child Ages</label>
             <div className="flex gap-2">
               <input
-                type="number"
-                min={0}
-                max={18}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
                 placeholder="Age (e.g. 3)"
                 value={newAge}
-                onChange={(e) => setNewAge(e.target.value)}
+                onChange={(e) => setNewAge(e.target.value.replace(/[^0-9]/g, ''))}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
@@ -396,7 +457,7 @@ export function FamilyForm({
         </div>
 
         {form.childrenAges.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             {form.childrenAges.map((age, idx) => (
               <span
                 key={`${age}-${idx}`}
@@ -413,6 +474,11 @@ export function FamilyForm({
                 </button>
               </span>
             ))}
+            {hasYoungKid && (
+              <span className="text-[11px] font-medium text-jade">
+                We highlighted suggested items for young kids (0–4) below.
+              </span>
+            )}
           </div>
         )}
       </section>
@@ -471,10 +537,7 @@ export function FamilyForm({
               pattern="[0-9]*"
               placeholder="e.g., 14"
               value={tripDaysText}
-              onChange={(e) => {
-                const digits = e.target.value.replace(/[^0-9]/g, '');
-                setTripDaysText(digits);
-              }}
+              onChange={(e) => setTripDaysText(e.target.value.replace(/[^0-9]/g, ''))}
               className="input-field"
             />
           </div>
@@ -708,24 +771,34 @@ export function FamilyForm({
         <div className="grid gap-2.5 sm:grid-cols-2">
           {TRAVEL_NEED_OPTIONS.map((opt) => {
             const checked = form.travelNeeds.includes(opt.id);
+            const hinted = hasYoungKid && YOUNG_KID_TRAVEL_HINTS.has(opt.id);
             return (
               <label
                 key={opt.id}
-                className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition ${
+                className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm transition ${
                   checked
                     ? 'border-amber bg-amber-light/60 text-ink font-medium'
+                    : hinted
+                    ? 'border-jade/40 bg-jade-light/30 text-ink hover:border-jade'
                     : 'border-sand bg-cream/30 text-ink hover:border-ink/20'
                 }`}
               >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() =>
-                    setForm({ ...form, travelNeeds: toggleItem(form.travelNeeds, opt.id) })
-                  }
-                  className="h-4 w-4 rounded border-sand text-terracotta focus:ring-terracotta"
-                />
-                <span>{opt.label}</span>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() =>
+                      setForm({ ...form, travelNeeds: toggleItem(form.travelNeeds, opt.id) })
+                    }
+                    className="h-4 w-4 rounded border-sand text-terracotta focus:ring-terracotta"
+                  />
+                  <span>{opt.label}</span>
+                </div>
+                {hinted && !checked && (
+                  <span className="shrink-0 rounded-full bg-jade-light px-2 py-0.5 text-[10px] font-semibold text-jade">
+                    Ages 0–4
+                  </span>
+                )}
               </label>
             );
           })}
@@ -786,27 +859,37 @@ export function FamilyForm({
         <div className="grid gap-2.5 sm:grid-cols-2">
           {CHILD_STAY_OPTIONS.map((opt) => {
             const checked = form.childAndStayNeeds.includes(opt.id);
+            const hinted = hasYoungKid && YOUNG_KID_STAY_HINTS.has(opt.id);
             return (
               <label
                 key={opt.id}
-                className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition ${
+                className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm transition ${
                   checked
                     ? 'border-jade bg-jade-light/70 text-ink font-medium'
+                    : hinted
+                    ? 'border-jade/40 bg-jade-light/30 text-ink hover:border-jade'
                     : 'border-sand bg-cream/30 text-ink hover:border-ink/20'
                 }`}
               >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() =>
-                    setForm({
-                      ...form,
-                      childAndStayNeeds: toggleItem(form.childAndStayNeeds, opt.id),
-                    })
-                  }
-                  className="h-4 w-4 rounded border-sand text-jade focus:ring-jade"
-                />
-                <span>{opt.label}</span>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() =>
+                      setForm({
+                        ...form,
+                        childAndStayNeeds: toggleItem(form.childAndStayNeeds, opt.id),
+                      })
+                    }
+                    className="h-4 w-4 rounded border-sand text-jade focus:ring-jade"
+                  />
+                  <span>{opt.label}</span>
+                </div>
+                {hinted && !checked && (
+                  <span className="shrink-0 rounded-full bg-jade-light px-2 py-0.5 text-[10px] font-semibold text-jade">
+                    Ages 0–4
+                  </span>
+                )}
               </label>
             );
           })}

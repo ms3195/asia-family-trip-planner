@@ -21,6 +21,7 @@ const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 const TRIP_DOC_REF = db.collection('tripSettings').doc('main');
 const RESPONSES_COL = db.collection('familyResponses');
 const SESSIONS_COL = db.collection('organizerSessions');
+const COMMENTS_COL = db.collection('tripComments');
 
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -32,6 +33,8 @@ const DEFAULT_SETTINGS = {
     'Enter your family invite code to share your available dates, required dates by location, activities, travel needs, and kid or home-stay requirements.',
   targetWindowLabel: 'Summer 2027',
   rsvpDeadline: '',
+  expectedFamilies: [],
+  itineraryLegs: [],
   inviteCode: (process.env.INITIAL_INVITE_CODE || 'ASIA2027').trim().toUpperCase(),
   organizerUsername: '',
   organizerPasswordHash: '',
@@ -101,50 +104,6 @@ async function verifyOrganizerSession(req) {
   return { tokenHash, username: data.username || '' };
 }
 
-async function getOrInitSettings() {
-  const snap = await TRIP_DOC_REF.get();
-  if (snap.exists) {
-    const data = snap.data() || {};
-    return {
-      title: typeof data.title === 'string' ? data.title : DEFAULT_SETTINGS.title,
-      subtitle: typeof data.subtitle === 'string' ? data.subtitle : DEFAULT_SETTINGS.subtitle,
-      targetWindowLabel:
-        typeof data.targetWindowLabel === 'string'
-          ? data.targetWindowLabel
-          : DEFAULT_SETTINGS.targetWindowLabel,
-      rsvpDeadline: typeof data.rsvpDeadline === 'string' ? data.rsvpDeadline : '',
-      inviteCode: normalizeCode(data.inviteCode) || DEFAULT_SETTINGS.inviteCode,
-      organizerUsername: normalizeUsername(data.organizerUsername),
-      organizerPasswordHash:
-        typeof data.organizerPasswordHash === 'string' ? data.organizerPasswordHash : '',
-      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
-    };
-  }
-
-  const now = new Date().toISOString();
-  const initial = { ...DEFAULT_SETTINGS, updatedAt: now };
-  await TRIP_DOC_REF.set(initial);
-  return initial;
-}
-
-function toOrganizerSettingsDto(s) {
-  return {
-    title: s.title,
-    subtitle: s.subtitle,
-    targetWindowLabel: s.targetWindowLabel,
-    rsvpDeadline: s.rsvpDeadline,
-    inviteCode: s.inviteCode,
-    organizerEmail: s.organizerUsername,
-    hasInviteCode: Boolean(s.inviteCode),
-    organizerConfigured: Boolean(s.organizerPasswordHash),
-  };
-}
-
-function verifyInviteCodeHeader(req, settings) {
-  const supplied = normalizeCode(req.get('x-invite-code') || '');
-  return safeEqual(supplied, settings.inviteCode);
-}
-
 function cleanString(val, maxLen) {
   if (typeof val !== 'string') return '';
   return val.trim().slice(0, maxLen);
@@ -160,6 +119,91 @@ function cleanStringList(val, maxItems, maxItemLen = 100) {
     if (out.length >= maxItems) break;
   }
   return out;
+}
+
+function cleanItineraryLegs(val) {
+  if (!Array.isArray(val)) return { legs: [] };
+  const legs = [];
+  for (const item of val.slice(0, 20)) {
+    if (!item || typeof item !== 'object') continue;
+    const location = cleanString(item.location, 80);
+    const startDate = cleanString(item.startDate, 10);
+    const endDate = cleanString(item.endDate, 10);
+    const note = cleanString(item.note, 200);
+    if (!location && !note) continue;
+    if (!location) return { error: 'Each draft itinerary leg needs a location name.' };
+    if (!DATE_RE.test(startDate) || !DATE_RE.test(endDate)) {
+      return { error: `Itinerary leg "${location}" needs valid start and end dates.` };
+    }
+    if (startDate > endDate) {
+      return { error: `For itinerary leg "${location}", end date must be on or after start date.` };
+    }
+    legs.push({
+      id: cleanString(item.id, 40) || crypto.randomBytes(6).toString('hex'),
+      location,
+      startDate,
+      endDate,
+      note,
+    });
+  }
+  legs.sort((a, b) => a.startDate.localeCompare(b.startDate));
+  return { legs };
+}
+
+async function getOrInitSettings() {
+  const snap = await TRIP_DOC_REF.get();
+  if (snap.exists) {
+    const data = snap.data() || {};
+    return {
+      title: typeof data.title === 'string' ? data.title : DEFAULT_SETTINGS.title,
+      subtitle: typeof data.subtitle === 'string' ? data.subtitle : DEFAULT_SETTINGS.subtitle,
+      targetWindowLabel:
+        typeof data.targetWindowLabel === 'string'
+          ? data.targetWindowLabel
+          : DEFAULT_SETTINGS.targetWindowLabel,
+      rsvpDeadline: typeof data.rsvpDeadline === 'string' ? data.rsvpDeadline : '',
+      expectedFamilies: Array.isArray(data.expectedFamilies)
+        ? cleanStringList(data.expectedFamilies, 40, 80)
+        : [],
+      itineraryLegs: Array.isArray(data.itineraryLegs) ? data.itineraryLegs : [],
+      inviteCode: normalizeCode(data.inviteCode) || DEFAULT_SETTINGS.inviteCode,
+      organizerUsername: normalizeUsername(data.organizerUsername),
+      organizerPasswordHash:
+        typeof data.organizerPasswordHash === 'string' ? data.organizerPasswordHash : '',
+      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
+    };
+  }
+
+  const now = new Date().toISOString();
+  const initial = { ...DEFAULT_SETTINGS, updatedAt: now };
+  await TRIP_DOC_REF.set(initial);
+  return initial;
+}
+
+function toPublicSettingsDto(s) {
+  return {
+    title: s.title,
+    subtitle: s.subtitle,
+    targetWindowLabel: s.targetWindowLabel,
+    rsvpDeadline: s.rsvpDeadline,
+    expectedFamilies: s.expectedFamilies,
+    itineraryLegs: s.itineraryLegs,
+    hasInviteCode: Boolean(s.inviteCode),
+    organizerConfigured: Boolean(s.organizerPasswordHash),
+  };
+}
+
+function toOrganizerSettingsDto(s) {
+  return {
+    ...toPublicSettingsDto(s),
+    inviteCode: s.inviteCode,
+    organizerEmail: s.organizerUsername,
+  };
+}
+
+function verifyInviteCodeHeader(req, settings) {
+  const supplied = normalizeCode(req.get('x-invite-code') || '');
+  return safeEqual(supplied, settings.inviteCode);
 }
 
 function cleanAges(val) {
@@ -292,8 +336,18 @@ function toPublicResponse(docSnap) {
   };
 }
 
+function toPublicComment(docSnap) {
+  const d = docSnap.data() || {};
+  return {
+    id: docSnap.id,
+    authorName: d.authorName || '',
+    message: d.message || '',
+    createdAt: d.createdAt || '',
+  };
+}
+
 const app = express();
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({ limit: '150kb' }));
 
 const port = Number(process.env.PORT) || 8080;
 const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
@@ -305,14 +359,7 @@ app.get('/healthz', (_req, res) => {
 app.get('/api/trip', async (_req, res) => {
   try {
     const s = await getOrInitSettings();
-    res.json({
-      title: s.title,
-      subtitle: s.subtitle,
-      targetWindowLabel: s.targetWindowLabel,
-      rsvpDeadline: s.rsvpDeadline,
-      hasInviteCode: Boolean(s.inviteCode),
-      organizerConfigured: Boolean(s.organizerPasswordHash),
-    });
+    res.json(toPublicSettingsDto(s));
   } catch (err) {
     console.error('GET /api/trip error:', err);
     res.status(500).json({ error: 'Could not load trip details.' });
@@ -352,12 +399,11 @@ app.post('/api/organizer/setup', async (req, res) => {
     }
 
     const organizerPasswordHash = hashPassword(password);
-    const now = new Date().toISOString();
     const updated = {
       ...settings,
       organizerUsername: username,
       organizerPasswordHash,
-      updatedAt: now,
+      updatedAt: new Date().toISOString(),
     };
 
     await TRIP_DOC_REF.set(updated);
@@ -441,6 +487,12 @@ app.put('/api/trip/settings', async (req, res) => {
     const targetWindowLabel = cleanString(req.body?.targetWindowLabel, 80) || 'Summer 2027';
     const rsvpDeadline = cleanString(req.body?.rsvpDeadline, 40);
     const inviteCode = normalizeCode(req.body?.inviteCode);
+    const expectedFamilies = cleanStringList(req.body?.expectedFamilies, 40, 80);
+
+    const { legs, error: legsError } = cleanItineraryLegs(req.body?.itineraryLegs);
+    if (legsError) {
+      return res.status(400).json({ error: legsError });
+    }
 
     if (inviteCode.length < 4 || inviteCode.length > 32 || !/^[A-Z0-9_-]+$/.test(inviteCode)) {
       return res.status(400).json({
@@ -454,6 +506,8 @@ app.put('/api/trip/settings', async (req, res) => {
       subtitle,
       targetWindowLabel,
       rsvpDeadline,
+      expectedFamilies,
+      itineraryLegs: legs,
       inviteCode,
       updatedAt: new Date().toISOString(),
     };
@@ -542,7 +596,7 @@ app.put('/api/responses/:id', async (req, res) => {
     const suppliedToken = req.get('x-edit-token') || '';
     if (!isOrganizer && !safeEqual(suppliedToken, storedToken)) {
       return res.status(403).json({
-        error: 'You can only edit a response from the device that submitted it (or as the organizer).',
+        error: 'You need this family’s personal edit link (or organizer login) to edit this response.',
       });
     }
 
@@ -585,7 +639,7 @@ app.delete('/api/responses/:id', async (req, res) => {
     const suppliedToken = req.get('x-edit-token') || '';
     if (!isOrganizer && !safeEqual(suppliedToken, storedToken)) {
       return res.status(403).json({
-        error: 'You can only delete a response from the device that submitted it (or as the organizer).',
+        error: 'You need this family’s personal edit link (or organizer login) to delete this response.',
       });
     }
 
@@ -594,6 +648,95 @@ app.delete('/api/responses/:id', async (req, res) => {
   } catch (err) {
     console.error('DELETE /api/responses/:id error:', err);
     return res.status(500).json({ error: 'Could not delete this response.' });
+  }
+});
+
+// Shared Q&A / Group Notes endpoints
+app.get('/api/comments', async (req, res) => {
+  try {
+    const settings = await getOrInitSettings();
+    const inviteOk = verifyInviteCodeHeader(req, settings);
+    const session = inviteOk ? null : await verifyOrganizerSession(req);
+    if (!inviteOk && !session) {
+      return res.status(401).json({ error: 'Valid invite code required.' });
+    }
+
+    const snap = await COMMENTS_COL.get();
+    const comments = snap.docs
+      .map(toPublicComment)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    return res.json({ comments });
+  } catch (err) {
+    console.error('GET /api/comments error:', err);
+    return res.status(500).json({ error: 'Could not load group notes.' });
+  }
+});
+
+app.post('/api/comments', async (req, res) => {
+  try {
+    const settings = await getOrInitSettings();
+    const inviteOk = verifyInviteCodeHeader(req, settings);
+    const session = inviteOk ? null : await verifyOrganizerSession(req);
+    if (!inviteOk && !session) {
+      return res.status(401).json({ error: 'Valid invite code required.' });
+    }
+
+    const authorName = cleanString(req.body?.authorName, 80);
+    const message = cleanString(req.body?.message, 1000);
+    if (!authorName) return res.status(400).json({ error: 'Please enter your name.' });
+    if (!message) return res.status(400).json({ error: 'Please enter a message.' });
+
+    const editToken = crypto.randomBytes(24).toString('hex');
+    const now = new Date().toISOString();
+    const docRef = await COMMENTS_COL.add({
+      authorName,
+      message,
+      editToken,
+      createdAt: now,
+    });
+
+    const createdSnap = await docRef.get();
+    return res.status(201).json({
+      comment: toPublicComment(createdSnap),
+      editToken,
+    });
+  } catch (err) {
+    console.error('POST /api/comments error:', err);
+    return res.status(500).json({ error: 'Could not post your message.' });
+  }
+});
+
+app.delete('/api/comments/:id', async (req, res) => {
+  try {
+    const settings = await getOrInitSettings();
+    const inviteOk = verifyInviteCodeHeader(req, settings);
+    const session = await verifyOrganizerSession(req);
+    const isOrganizer = Boolean(session);
+
+    if (!inviteOk && !isOrganizer) {
+      return res.status(401).json({ error: 'Valid invite code required.' });
+    }
+
+    const docRef = COMMENTS_COL.doc(req.params.id);
+    const existing = await docRef.get();
+    if (!existing.exists) {
+      return res.status(404).json({ error: 'Comment not found.' });
+    }
+
+    const storedToken = existing.data()?.editToken || '';
+    const suppliedToken = req.get('x-edit-token') || '';
+    if (!isOrganizer && !safeEqual(suppliedToken, storedToken)) {
+      return res.status(403).json({
+        error: 'Only the author (on the same device) or the organizer can delete this note.',
+      });
+    }
+
+    await docRef.delete();
+    return res.json({ deleted: true, id: req.params.id });
+  } catch (err) {
+    console.error('DELETE /api/comments/:id error:', err);
+    return res.status(500).json({ error: 'Could not delete this note.' });
   }
 });
 

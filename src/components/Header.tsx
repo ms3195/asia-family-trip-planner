@@ -6,12 +6,13 @@ import {
   Settings2,
   LayoutDashboard,
   ClipboardList,
+  MessageSquare,
   Shield,
   KeyRound,
 } from 'lucide-react';
 import { useState } from 'react';
 
-export type ActiveTab = 'form' | 'dashboard';
+export type ActiveTab = 'form' | 'dashboard' | 'notes';
 
 interface HeaderProps {
   title: string;
@@ -26,6 +27,7 @@ interface HeaderProps {
   onLeaveInvite: () => void;
   onOpenSettings: () => void;
   responseCount: number;
+  commentCount: number;
 }
 
 export function Header({
@@ -41,6 +43,7 @@ export function Header({
   onLeaveInvite,
   onOpenSettings,
   responseCount,
+  commentCount,
 }: HeaderProps) {
   const [copied, setCopied] = useState(false);
 
@@ -96,7 +99,7 @@ export function Header({
                   type="button"
                   onClick={onOpenSettings}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-sand bg-white px-2.5 py-1.5 text-xs font-medium text-ink transition hover:border-ink/30"
-                  title="Edit trip details and invite code"
+                  title="Edit trip details, expected families, draft itinerary, and invite code"
                 >
                   <Settings2 className="h-3.5 w-3.5" />
                   <span className="hidden md:inline">Trip Settings</span>
@@ -145,6 +148,11 @@ export function Header({
               id: 'dashboard' as const,
               label: `Responses${responseCount > 0 ? ` (${responseCount})` : ''}`,
               icon: LayoutDashboard,
+            },
+            {
+              id: 'notes' as const,
+              label: `Group Notes${commentCount > 0 ? ` (${commentCount})` : ''}`,
+              icon: MessageSquare,
             },
           ].map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
