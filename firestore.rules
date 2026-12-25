@@ -1,0 +1,177 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection familyResponses (ID: auto-generated) ->
+//   ownerId: string (required, immutable, == request.auth.uid on create, size <= 128)
+//   familyName: string (required, 1..120)
+//   contactName: string (required, 1..120)
+//   contactInfo: string (optional, <= 120)
+//   departureCity: string (optional, <= 120)
+//   adultsCount: int (required, 1..20)
+//   childrenCount: int (required, 0..20)
+//   childrenAges: list (optional, <= 20)
+//   earliestDate: string (required, YYYY-MM-DD, size <= 20)
+//   latestDate: string (required, YYYY-MM-DD, size <= 20)
+//   flexibleDates: bool (required)
+//   preferredTripDays: int (required, 3..60)
+//   blackoutNotes: string (optional, <= 600)
+//   destinations: list (required, <= 20)
+//   customDestination: string (optional, <= 200)
+//   activities: list (required, <= 25)
+//   wishlistNotes: string (optional, <= 1000)
+//   travelNeeds: list (required, <= 20)
+//   dietaryNeeds: list (required, <= 20)
+//   travelNotes: string (optional, <= 800)
+//   pacePreference: string (required, enum: relaxed|balanced|packed)
+//   budgetTier: string (required, enum: budget|moderate|comfortable|luxury)
+//   accommodationType: string (required, enum: airbnb|hotel|either)
+//   childAndStayNeeds: list (required, <= 25)
+//   stayNotes: string (optional, <= 800)
+//   extraNotes: string (optional, <= 1000)
+//   isShared: bool (required)
+//   createdAt: string (required, immutable, size <= 40)
+//   updatedAt: string (required, size <= 40)
+//
+// Collection tripSettings (ID: 'main') ->
+//   ownerId: string (required, immutable, == request.auth.uid on create, size <= 128)
+//   title: string (required, 1..120)
+//   subtitle: string (required, <= 400)
+//   targetWindowLabel: string (required, <= 80)
+//   rsvpDeadline: string (optional, <= 40)
+//   updatedAt: string (required, size <= 40)
+//
+// Access Matrix:
+// familyResponses:
+//   get, list: authenticated users when resource.data.ownerId == request.auth.uid || resource.data.isShared == true
+//   create: authenticated users when request.resource.data.ownerId == request.auth.uid && isValidFamilyResponse(data)
+//   update: owner only (resource.data.ownerId == request.auth.uid), immutable ownerId & createdAt, && isValidFamilyResponse(data)
+//   delete: owner only (resource.data.ownerId == request.auth.uid)
+// tripSettings:
+//   get: authenticated users
+//   list: denied
+//   create: authenticated users for tripId == 'main' when request.resource.data.ownerId == request.auth.uid && isValidTripSettings(data)
+//   update: owner only (resource.data.ownerId == request.auth.uid), immutable ownerId, && isValidTripSettings(data)
+//   delete: owner only (resource.data.ownerId == request.auth.uid)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidFamilyResponse(data) {
+      return hasRequiredFields([
+          'ownerId', 'familyName', 'contactName', 'adultsCount', 'childrenCount',
+          'earliestDate', 'latestDate', 'flexibleDates', 'preferredTripDays',
+          'destinations', 'activities', 'travelNeeds', 'dietaryNeeds',
+          'pacePreference', 'budgetTier', 'accommodationType',
+          'childAndStayNeeds', 'isShared', 'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId', 'familyName', 'contactName', 'contactInfo', 'departureCity',
+          'adultsCount', 'childrenCount', 'childrenAges', 'earliestDate', 'latestDate',
+          'flexibleDates', 'preferredTripDays', 'blackoutNotes', 'destinations',
+          'customDestination', 'activities', 'wishlistNotes', 'travelNeeds',
+          'dietaryNeeds', 'travelNotes', 'pacePreference', 'budgetTier',
+          'accommodationType', 'childAndStayNeeds', 'stayNotes', 'extraNotes',
+          'isShared', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.familyName is string && data.familyName.size() > 0 && data.familyName.size() <= 120
+        && data.contactName is string && data.contactName.size() > 0 && data.contactName.size() <= 120
+        && isOptionalString(data, 'contactInfo', 120)
+        && isOptionalString(data, 'departureCity', 120)
+        && data.adultsCount is int && data.adultsCount >= 1 && data.adultsCount <= 20
+        && data.childrenCount is int && data.childrenCount >= 0 && data.childrenCount <= 20
+        && (!('childrenAges' in data) || (data.childrenAges is list && data.childrenAges.size() <= 20))
+        && isValidDateString(data.earliestDate)
+        && isValidDateString(data.latestDate)
+        && data.earliestDate <= data.latestDate
+        && data.flexibleDates is bool
+        && data.preferredTripDays is int && data.preferredTripDays >= 3 && data.preferredTripDays <= 60
+        && isOptionalString(data, 'blackoutNotes', 600)
+        && data.destinations is list && data.destinations.size() <= 20
+        && isOptionalString(data, 'customDestination', 200)
+        && data.activities is list && data.activities.size() <= 25
+        && isOptionalString(data, 'wishlistNotes', 1000)
+        && data.travelNeeds is list && data.travelNeeds.size() <= 20
+        && data.dietaryNeeds is list && data.dietaryNeeds.size() <= 20
+        && isOptionalString(data, 'travelNotes', 800)
+        && data.pacePreference in ['relaxed', 'balanced', 'packed']
+        && data.budgetTier in ['budget', 'moderate', 'comfortable', 'luxury']
+        && data.accommodationType in ['airbnb', 'hotel', 'either']
+        && data.childAndStayNeeds is list && data.childAndStayNeeds.size() <= 25
+        && isOptionalString(data, 'stayNotes', 800)
+        && isOptionalString(data, 'extraNotes', 1000)
+        && data.isShared is bool
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 40;
+    }
+
+    function isValidTripSettings(data) {
+      return hasRequiredFields(['ownerId', 'title', 'subtitle', 'targetWindowLabel', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'title', 'subtitle', 'targetWindowLabel', 'rsvpDeadline', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 120
+        && data.subtitle is string && data.subtitle.size() <= 400
+        && data.targetWindowLabel is string && data.targetWindowLabel.size() <= 80
+        && isOptionalString(data, 'rsvpDeadline', 40)
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 40;
+    }
+
+    match /familyResponses/{responseId} {
+      allow get, list: if isAuthenticated()
+        && (resource.data.ownerId == request.auth.uid || resource.data.isShared == true);
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidFamilyResponse(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidFamilyResponse(request.resource.data);
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /tripSettings/{tripId} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated()
+        && tripId == 'main'
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidTripSettings(request.resource.data);
+      allow update: if isAuthenticated()
+        && tripId == 'main'
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidTripSettings(request.resource.data);
+      allow delete: if isAuthenticated()
+        && tripId == 'main'
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
