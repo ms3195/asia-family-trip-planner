@@ -41,6 +41,9 @@ export function FamilyForm({
   onResetNew,
 }: FamilyFormProps) {
   const [form, setForm] = useState<FamilyResponseInput>(createDefaultFormInput);
+  const [adultsText, setAdultsText] = useState('2');
+  const [childrenText, setChildrenText] = useState('0');
+  const [tripDaysText, setTripDaysText] = useState('12');
   const [newAge, setNewAge] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -68,8 +71,15 @@ export function FamilyForm({
         stayNotes: existingResponse.stayNotes,
         extraNotes: existingResponse.extraNotes,
       });
+      setAdultsText(String(existingResponse.adultsCount));
+      setChildrenText(String(existingResponse.childrenCount));
+      setTripDaysText(String(existingResponse.preferredTripDays));
     } else {
-      setForm(createDefaultFormInput());
+      const defaults = createDefaultFormInput();
+      setForm(defaults);
+      setAdultsText(String(defaults.adultsCount));
+      setChildrenText(String(defaults.childrenCount));
+      setTripDaysText(String(defaults.preferredTripDays));
     }
     setErrorMsg(null);
   }, [existingResponse]);
@@ -80,10 +90,12 @@ export function FamilyForm({
     const rounded = Math.round(num);
     setForm((prev) => {
       const nextAges = [...prev.childrenAges, rounded].sort((a, b) => a - b);
+      const nextCount = Math.max(Number(childrenText) || 0, nextAges.length);
+      setChildrenText(String(nextCount));
       return {
         ...prev,
         childrenAges: nextAges,
-        childrenCount: Math.max(prev.childrenCount, nextAges.length),
+        childrenCount: nextCount,
       };
     });
     setNewAge('');
@@ -102,8 +114,11 @@ export function FamilyForm({
       locationDates: [
         ...prev.locationDates,
         createLocationDateRow({
-          startDate: prev.earliestDate || '2027-06-14',
-          endDate: prev.latestDate || '2027-06-20',
+          startDate: prev.earliestDate || '',
+          endDate:
+            prev.latestDate && (!prev.earliestDate || prev.latestDate >= prev.earliestDate)
+              ? prev.latestDate
+              : prev.earliestDate || '',
         }),
       ],
     }));
@@ -140,6 +155,35 @@ export function FamilyForm({
       setErrorMsg('Please enter a primary contact name.');
       return;
     }
+
+    const parsedAdults = Number(adultsText.trim());
+    if (
+      adultsText.trim() === '' ||
+      !Number.isInteger(parsedAdults) ||
+      parsedAdults < 1 ||
+      parsedAdults > 20
+    ) {
+      setErrorMsg('Please enter a valid number of adults (1–20).');
+      return;
+    }
+
+    const parsedChildren = childrenText.trim() === '' ? 0 : Number(childrenText.trim());
+    if (!Number.isInteger(parsedChildren) || parsedChildren < 0 || parsedChildren > 20) {
+      setErrorMsg('Please enter a valid number of children (0–20).');
+      return;
+    }
+
+    const parsedTripDays = Number(tripDaysText.trim());
+    if (
+      tripDaysText.trim() === '' ||
+      !Number.isInteger(parsedTripDays) ||
+      parsedTripDays < 1 ||
+      parsedTripDays > 60
+    ) {
+      setErrorMsg('Please enter a valid ideal trip length (1–60 days).');
+      return;
+    }
+
     if (!form.earliestDate || !form.latestDate) {
       setErrorMsg('Please pick both your earliest departure and latest return dates.');
       return;
@@ -157,9 +201,13 @@ export function FamilyForm({
         setErrorMsg('Each specific location date entry needs a location name.');
         return;
       }
-      if (!row.startDate || !row.endDate || row.startDate > row.endDate) {
+      if (!row.startDate || !row.endDate) {
+        setErrorMsg(`Please pick both a start and end date for "${row.location.trim()}".`);
+        return;
+      }
+      if (row.startDate > row.endDate) {
         setErrorMsg(
-          `Please make sure the end date for "${row.location}" is on or after the start date.`
+          `Please make sure the end date for "${row.location.trim()}" is on or after the start date.`
         );
         return;
       }
@@ -168,6 +216,9 @@ export function FamilyForm({
     await onSubmit(
       {
         ...form,
+        adultsCount: parsedAdults,
+        childrenCount: parsedChildren,
+        preferredTripDays: parsedTripDays,
         familyName: form.familyName.trim(),
         contactName: form.contactName.trim(),
         departureCity: form.departureCity.trim(),
@@ -281,15 +332,19 @@ export function FamilyForm({
 
         <div className="mt-5 grid gap-4 sm:grid-cols-3">
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-ink">Adults</label>
+            <label className="mb-1.5 block text-xs font-semibold text-ink">
+              Adults <span className="text-terracotta">*</span>
+            </label>
             <input
-              type="number"
-              min={1}
-              max={20}
-              value={form.adultsCount}
-              onChange={(e) =>
-                setForm({ ...form, adultsCount: Math.max(1, Number(e.target.value) || 1) })
-              }
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              placeholder="e.g., 2"
+              value={adultsText}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/[^0-9]/g, '');
+                setAdultsText(digits);
+              }}
               className="input-field"
             />
           </div>
@@ -297,13 +352,15 @@ export function FamilyForm({
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-ink">Children (0–18)</label>
             <input
-              type="number"
-              min={0}
-              max={20}
-              value={form.childrenCount}
-              onChange={(e) =>
-                setForm({ ...form, childrenCount: Math.max(0, Number(e.target.value) || 0) })
-              }
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              placeholder="e.g., 0"
+              value={childrenText}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/[^0-9]/g, '');
+                setChildrenText(digits);
+              }}
               className="input-field"
             />
           </div>
@@ -397,6 +454,7 @@ export function FamilyForm({
             <input
               type="date"
               required
+              min={form.earliestDate || undefined}
               value={form.latestDate}
               onChange={(e) => setForm({ ...form, latestDate: e.target.value })}
               className="input-field"
@@ -405,23 +463,28 @@ export function FamilyForm({
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-ink">
-              Ideal Trip Length (days)
+              Ideal Trip Length (days) <span className="text-terracotta">*</span>
             </label>
             <input
-              type="number"
-              min={1}
-              max={60}
-              value={form.preferredTripDays}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  preferredTripDays: Math.max(1, Math.min(60, Number(e.target.value) || 10)),
-                })
-              }
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              placeholder="e.g., 14"
+              value={tripDaysText}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/[^0-9]/g, '');
+                setTripDaysText(digits);
+              }}
               className="input-field"
             />
           </div>
         </div>
+
+        {form.earliestDate && form.latestDate && form.earliestDate > form.latestDate && (
+          <p className="mt-2 text-xs font-medium text-red-600">
+            Latest return date must be on or after your earliest departure date.
+          </p>
+        )}
 
         <label className="mt-4 inline-flex cursor-pointer items-center gap-2.5 text-sm text-ink">
           <input
@@ -503,6 +566,7 @@ export function FamilyForm({
                       </label>
                       <input
                         type="date"
+                        min={row.startDate || undefined}
                         value={row.endDate}
                         onChange={(e) =>
                           handleUpdateLocationDate(row.id, { endDate: e.target.value })
@@ -522,6 +586,12 @@ export function FamilyForm({
                       </button>
                     </div>
                   </div>
+
+                  {row.startDate && row.endDate && row.startDate > row.endDate && (
+                    <p className="text-[11px] font-medium text-red-600">
+                      End date must be on or after the start date.
+                    </p>
+                  )}
 
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
                     <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs font-medium text-ink">
@@ -772,6 +842,15 @@ export function FamilyForm({
           onChange={(e) => setForm({ ...form, extraNotes: e.target.value })}
           className="input-field"
         />
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+          >
+            {errorMsg}
+          </div>
+        )}
 
         <div className="mt-5 flex justify-end">
           <button type="submit" disabled={submitting} className="btn-primary sm:min-w-[220px]">
