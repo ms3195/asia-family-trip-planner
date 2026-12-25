@@ -2,148 +2,34 @@
   "entities": {
     "FamilyResponse": {
       "title": "FamilyResponse",
-      "description": "A family unit's schedule, destination preferences, activities, travel restrictions, and child/accommodation requirements for the Asia family vacation.",
+      "description": "A family unit's schedule, required dates by location, activities, travel restrictions, and child/accommodation requirements. Managed server-side via Express API with invite-code verification and edit tokens.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the user who submitted this response.",
-          "maxLength": 128
-        },
-        "familyName": {
-          "type": "string",
-          "description": "Display name for the family unit.",
-          "maxLength": 120
-        },
-        "contactName": {
-          "type": "string",
-          "description": "Primary contact person for the family.",
-          "maxLength": 120
-        },
-        "contactInfo": {
-          "type": "string",
-          "description": "Optional phone number or preferred contact handle.",
-          "maxLength": 120
-        },
-        "departureCity": {
-          "type": "string",
-          "description": "Home airport or departure city.",
-          "maxLength": 120
-        },
-        "adultsCount": {
-          "type": "integer",
-          "description": "Number of adults traveling in this family."
-        },
-        "childrenCount": {
-          "type": "integer",
-          "description": "Number of children traveling in this family."
-        },
-        "childrenAges": {
-          "type": "array",
-          "description": "Ages of children traveling (0-18)."
-        },
-        "earliestDate": {
-          "type": "string",
-          "description": "Earliest available travel date (YYYY-MM-DD).",
-          "maxLength": 20,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "latestDate": {
-          "type": "string",
-          "description": "Latest available return date (YYYY-MM-DD).",
-          "maxLength": 20,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "flexibleDates": {
-          "type": "boolean",
-          "description": "Whether the family has flexible travel dates."
-        },
-        "preferredTripDays": {
-          "type": "integer",
-          "description": "Preferred trip length in days."
-        },
-        "blackoutNotes": {
-          "type": "string",
-          "description": "Dates or school/work events the family cannot miss.",
-          "maxLength": 600
-        },
-        "destinations": {
-          "type": "array",
-          "description": "Preferred countries or cities in Asia."
-        },
-        "customDestination": {
-          "type": "string",
-          "description": "Additional custom destination suggestion.",
-          "maxLength": 200
-        },
-        "activities": {
-          "type": "array",
-          "description": "Things the family wants to do."
-        },
-        "wishlistNotes": {
-          "type": "string",
-          "description": "Specific bucket-list experiences or notes.",
-          "maxLength": 1000
-        },
-        "travelNeeds": {
-          "type": "array",
-          "description": "Travel and mobility requirements such as rental car, driver, or stroller-friendly transit."
-        },
-        "dietaryNeeds": {
-          "type": "array",
-          "description": "Dietary restrictions or allergies."
-        },
-        "travelNotes": {
-          "type": "string",
-          "description": "Additional travel, flight, or mobility notes.",
-          "maxLength": 800
-        },
-        "pacePreference": {
-          "type": "string",
-          "description": "Preferred daily pace (relaxed, balanced, packed).",
-          "maxLength": 40
-        },
-        "budgetTier": {
-          "type": "string",
-          "description": "Comfort budget level (budget, moderate, comfortable, luxury).",
-          "maxLength": 40
-        },
-        "accommodationType": {
-          "type": "string",
-          "description": "Preferred lodging type (airbnb, hotel, either).",
-          "maxLength": 40
-        },
-        "childAndStayNeeds": {
-          "type": "array",
-          "description": "Child and accommodation needs such as bathtub, crib, high chair, washer/dryer, kitchen."
-        },
-        "stayNotes": {
-          "type": "string",
-          "description": "Additional lodging or child-safety notes.",
-          "maxLength": 800
-        },
-        "extraNotes": {
-          "type": "string",
-          "description": "Any other notes for the trip organizer.",
-          "maxLength": 1000
-        },
-        "isShared": {
-          "type": "boolean",
-          "description": "Whether this response is visible to other signed-in family members on the group dashboard."
-        },
-        "createdAt": {
-          "type": "string",
-          "description": "ISO timestamp when created.",
-          "maxLength": 40
-        },
-        "updatedAt": {
-          "type": "string",
-          "description": "ISO timestamp when last updated.",
-          "maxLength": 40
-        }
+        "familyName": { "type": "string", "maxLength": 120 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "departureCity": { "type": "string", "maxLength": 120 },
+        "adultsCount": { "type": "integer" },
+        "childrenCount": { "type": "integer" },
+        "childrenAges": { "type": "array" },
+        "earliestDate": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "latestDate": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "flexibleDates": { "type": "boolean" },
+        "preferredTripDays": { "type": "integer" },
+        "blackoutNotes": { "type": "string", "maxLength": 600 },
+        "locationDates": { "type": "array" },
+        "activities": { "type": "array" },
+        "wishlistNotes": { "type": "string", "maxLength": 1000 },
+        "travelNeeds": { "type": "array" },
+        "travelNotes": { "type": "string", "maxLength": 800 },
+        "accommodationType": { "type": "string", "maxLength": 40 },
+        "childAndStayNeeds": { "type": "array" },
+        "stayNotes": { "type": "string", "maxLength": 800 },
+        "extraNotes": { "type": "string", "maxLength": 1000 },
+        "editToken": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": [
-        "ownerId",
         "familyName",
         "contactName",
         "adultsCount",
@@ -152,72 +38,41 @@
         "latestDate",
         "flexibleDates",
         "preferredTripDays",
-        "destinations",
+        "locationDates",
         "activities",
         "travelNeeds",
-        "dietaryNeeds",
-        "pacePreference",
-        "budgetTier",
         "accommodationType",
         "childAndStayNeeds",
-        "isShared",
+        "editToken",
         "createdAt",
         "updatedAt"
       ]
     },
     "TripSettings": {
       "title": "TripSettings",
-      "description": "Organizer-managed overview settings for the extended family trip.",
+      "description": "Organizer-managed trip overview settings including the shared invite code. Server-only via Admin SDK.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the organizer who created or owns the trip settings.",
-          "maxLength": 128
-        },
-        "title": {
-          "type": "string",
-          "description": "Display title of the vacation.",
-          "maxLength": 120
-        },
-        "subtitle": {
-          "type": "string",
-          "description": "Short welcome note shown to invited families.",
-          "maxLength": 400
-        },
-        "targetWindowLabel": {
-          "type": "string",
-          "description": "Human-readable target travel period (e.g., Summer 2027).",
-          "maxLength": 80
-        },
-        "rsvpDeadline": {
-          "type": "string",
-          "description": "Optional response deadline (YYYY-MM-DD or text).",
-          "maxLength": 40
-        },
-        "updatedAt": {
-          "type": "string",
-          "description": "ISO timestamp when updated.",
-          "maxLength": 40
-        }
+        "title": { "type": "string", "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 400 },
+        "targetWindowLabel": { "type": "string", "maxLength": 80 },
+        "rsvpDeadline": { "type": "string", "maxLength": 40 },
+        "inviteCode": { "type": "string", "maxLength": 32 },
+        "organizerUid": { "type": "string", "maxLength": 128 },
+        "organizerEmail": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
       },
-      "required": [
-        "ownerId",
-        "title",
-        "subtitle",
-        "targetWindowLabel",
-        "updatedAt"
-      ]
+      "required": ["title", "subtitle", "targetWindowLabel", "inviteCode", "updatedAt"]
     }
   },
   "firestore": {
     "/familyResponses/{responseId}": {
       "schema": "FamilyResponse",
-      "description": "Stores each family's schedule, wishes, travel restrictions, and child/lodging needs."
+      "description": "Server-managed collection accessed exclusively through the authenticated Express API."
     },
     "/tripSettings/{tripId}": {
       "schema": "TripSettings",
-      "description": "Stores the shared trip overview heading, welcome note, target window, and deadline."
+      "description": "Server-managed trip configuration and invite code accessed exclusively through the Express API."
     }
   }
 }

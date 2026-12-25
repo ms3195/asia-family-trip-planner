@@ -11,8 +11,7 @@ import {
   CalendarRange,
   Search,
   Sparkles,
-  LogIn,
-  Lock,
+  MapPin,
 } from 'lucide-react';
 import type { FamilyResponse } from '../types';
 import { getChildStayLabel, getTravelNeedLabel } from '../constants';
@@ -21,24 +20,25 @@ import {
   exportResponsesToCsv,
   formatShortDate,
   getBarPosition,
+  groupLocationDates,
 } from '../utils/schedule';
 
 interface DashboardProps {
   responses: FamilyResponse[];
-  currentUserId: string | null;
-  onSignIn: () => void;
+  editTokens: Record<string, string>;
+  isOrganizer: boolean;
   onEdit: (response: FamilyResponse) => void;
   onDelete: (response: FamilyResponse) => Promise<void>;
   onJumpToForm: () => void;
   loading: boolean;
 }
 
-type FilterKey = 'all' | 'bathtub' | 'car' | 'airbnb' | 'dietary' | 'stroller';
+type FilterKey = 'all' | 'location' | 'bathtub' | 'car' | 'airbnb' | 'stroller';
 
 export function Dashboard({
   responses,
-  currentUserId,
-  onSignIn,
+  editTokens,
+  isOrganizer,
   onEdit,
   onDelete,
   onJumpToForm,
@@ -59,16 +59,7 @@ export function Dashboard({
   }, [responses]);
 
   const overlap = useMemo(() => computeScheduleOverlap(responses), [responses]);
-
-  const destinationCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const r of responses) {
-      for (const d of r.destinations) {
-        counts.set(d, (counts.get(d) ?? 0) + 1);
-      }
-    }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  }, [responses]);
+  const locationGroups = useMemo(() => groupLocationDates(responses), [responses]);
 
   const activityCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -77,12 +68,13 @@ export function Dashboard({
         counts.set(a, (counts.get(a) ?? 0) + 1);
       }
     }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
   }, [responses]);
 
   const filteredResponses = useMemo(() => {
     const q = search.trim().toLowerCase();
     return responses.filter((r) => {
+      if (filter === 'location' && (r.locationDates ?? []).length === 0) return false;
       if (filter === 'bathtub' && !r.childAndStayNeeds.includes('bathtub')) return false;
       if (filter === 'car' && !r.travelNeeds.includes('rental_car')) return false;
       if (
@@ -92,7 +84,6 @@ export function Dashboard({
       ) {
         return false;
       }
-      if (filter === 'dietary' && r.dietaryNeeds.length === 0) return false;
       if (
         filter === 'stroller' &&
         !r.travelNeeds.includes('stroller_friendly') &&
@@ -104,10 +95,12 @@ export function Dashboard({
       return (
         r.familyName.toLowerCase().includes(q) ||
         r.contactName.toLowerCase().includes(q) ||
-        r.destinations.some((d) => d.toLowerCase().includes(q)) ||
-        r.customDestination.toLowerCase().includes(q) ||
+        (r.locationDates ?? []).some(
+          (l) => l.location.toLowerCase().includes(q) || l.note.toLowerCase().includes(q)
+        ) ||
         r.stayNotes.toLowerCase().includes(q) ||
-        r.travelNotes.toLowerCase().includes(q)
+        r.travelNotes.toLowerCase().includes(q) ||
+        r.extraNotes.toLowerCase().includes(q)
       );
     });
   }, [responses, filter, search]);
@@ -123,32 +116,6 @@ export function Dashboard({
     URL.revokeObjectURL(url);
   };
 
-  if (!currentUserId) {
-    return (
-      <div className="card p-8 sm:p-12 text-center">
-        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-terracotta/10 text-terracotta">
-          <Users className="h-6 w-6" />
-        </div>
-        <h2 className="font-display text-2xl font-semibold text-ink">
-          Sign in to view family responses
-        </h2>
-        <p className="mx-auto mt-2 max-w-md text-sm text-slate">
-          To keep your family's schedules, children's ages, and travel notes private, please sign in
-          with Google to view the group summary and date overlap chart.
-        </p>
-        <div className="mt-6 flex flex-wrap justify-center gap-3">
-          <button type="button" onClick={onSignIn} className="btn-primary">
-            <LogIn className="h-4 w-4" />
-            Sign in with Google
-          </button>
-          <button type="button" onClick={onJumpToForm} className="btn-secondary">
-            Fill Out the Form First
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   if (loading) {
     return (
       <div className="card p-12 text-center text-sm text-slate">Loading family responses…</div>
@@ -163,8 +130,8 @@ export function Dashboard({
         </div>
         <h2 className="font-display text-2xl font-semibold text-ink">No responses yet</h2>
         <p className="mx-auto mt-2 max-w-md text-sm text-slate">
-          Submit your own family's preferences first, then click <strong>Share Form</strong> in
-          the header to send the link to everyone else.
+          Submit your family's preferences first, then click <strong>Copy Invite Link</strong> in
+          the header to share with everyone else.
         </p>
         <button type="button" onClick={onJumpToForm} className="btn-primary mt-6">
           Submit First Family Response
@@ -256,6 +223,72 @@ export function Dashboard({
         </div>
       </div>
 
+      {/* Required Dates by Location Summary */}
+      {locationGroups.length > 0 && (
+        <section className="card p-5 sm:p-6">
+          <div className="mb-4 flex items-center gap-2.5">
+            <MapPin className="h-5 w-5 text-terracotta" />
+            <div>
+              <h3 className="font-display text-lg font-semibold text-ink">
+                Specific Dates Needed by Location
+              </h3>
+              <p className="text-xs text-slate">
+                Grouped across all families so you can anchor each leg of the itinerary.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            {locationGroups.map((group) => (
+              <div
+                key={group.location.toLowerCase()}
+                className="rounded-xl border border-sand bg-cream/40 p-4 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-display text-base font-semibold text-ink">
+                    {group.location}
+                  </h4>
+                  {group.overlapStart && group.overlapEnd && (
+                    <span className="rounded-full bg-jade-light px-2.5 py-0.5 text-[11px] font-semibold text-jade">
+                      Overlap: {formatShortDate(group.overlapStart)} –{' '}
+                      {formatShortDate(group.overlapEnd)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  {group.entries.map(({ familyId, familyName, constraint }) => (
+                    <div
+                      key={`${familyId}-${constraint.id}`}
+                      className="flex flex-wrap items-baseline justify-between gap-2 text-xs"
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`inline-block h-2 w-2 rounded-full ${
+                            constraint.required ? 'bg-terracotta' : 'bg-jade'
+                          }`}
+                        />
+                        <span className="font-semibold text-ink">{familyName}</span>
+                        <span className="text-[10px] uppercase tracking-wide font-medium text-slate">
+                          {constraint.required ? 'must' : 'pref'}
+                        </span>
+                      </div>
+                      <span className="font-medium text-ink">
+                        {formatShortDate(constraint.startDate)} –{' '}
+                        {formatShortDate(constraint.endDate)}
+                      </span>
+                      {constraint.note && (
+                        <p className="w-full pl-3.5 text-[11px] text-slate">{constraint.note}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Schedule Overlap Timeline */}
       {overlap && (
         <section className="card p-5 sm:p-6">
@@ -266,7 +299,7 @@ export function Dashboard({
               </h3>
               <p className="text-xs text-slate">
                 Full span: {formatShortDate(overlap.rangeStart)} –{' '}
-                {formatShortDate(overlap.rangeEnd)}
+                {formatShortDate(overlap.rangeEnd)} · Darker markers show required location dates
               </p>
             </div>
             {overlap.bestStart && overlap.bestEnd && (
@@ -288,7 +321,10 @@ export function Dashboard({
               );
               const inBest = overlap.bestFamilies.includes(r.familyName);
               return (
-                <div key={r.id} className="grid grid-cols-1 gap-1 sm:grid-cols-12 sm:items-center sm:gap-3">
+                <div
+                  key={r.id}
+                  className="grid grid-cols-1 gap-1 sm:grid-cols-12 sm:items-center sm:gap-3"
+                >
                   <div className="sm:col-span-3 flex items-center justify-between sm:block">
                     <div className="text-xs font-semibold text-ink truncate">{r.familyName}</div>
                     <div className="text-[11px] text-slate">
@@ -296,7 +332,7 @@ export function Dashboard({
                       {r.flexibleDates ? ' (flex)' : ''}
                     </div>
                   </div>
-                  <div className="sm:col-span-9 relative h-7 rounded-lg bg-cream border border-sand/70 overflow-hidden">
+                  <div className="sm:col-span-9 relative h-8 rounded-lg bg-cream border border-sand/70 overflow-hidden">
                     {overlap.bestStart && overlap.bestEnd && (() => {
                       const bestPos = getBarPosition(
                         overlap.bestStart,
@@ -314,12 +350,34 @@ export function Dashboard({
                     })()}
                     <div
                       className={`absolute top-1 bottom-1 rounded-md px-2 flex items-center text-[10px] font-semibold text-white truncate transition ${
-                        inBest ? 'bg-terracotta' : 'bg-slate/70'
+                        inBest ? 'bg-terracotta/45' : 'bg-slate/40'
                       }`}
                       style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                     >
                       {r.preferredTripDays}d
                     </div>
+                    {(r.locationDates ?? []).map((loc) => {
+                      const pos = getBarPosition(
+                        loc.startDate,
+                        loc.endDate,
+                        overlap.rangeStart,
+                        overlap.rangeEnd
+                      );
+                      return (
+                        <div
+                          key={loc.id}
+                          className={`absolute top-1 bottom-1 rounded-md px-1.5 flex items-center text-[10px] font-semibold text-white truncate shadow-sm ${
+                            loc.required ? 'bg-terracotta' : 'bg-jade'
+                          }`}
+                          style={{ left: `${pos.leftPct}%`, width: `${pos.widthPct}%` }}
+                          title={`${loc.required ? 'Must be in' : 'Preferred'} ${loc.location}: ${formatShortDate(
+                            loc.startDate
+                          )} – ${formatShortDate(loc.endDate)}${loc.note ? ` (${loc.note})` : ''}`}
+                        >
+                          {loc.location}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -328,71 +386,41 @@ export function Dashboard({
         </section>
       )}
 
-      {/* Ranked Destinations & Activities */}
-      <div className="grid gap-5 md:grid-cols-2">
-        <section className="card p-5 sm:p-6">
-          <h3 className="font-display text-lg font-semibold text-ink mb-4">Top Destinations</h3>
-          {destinationCounts.length === 0 ? (
-            <p className="text-xs text-slate">No destination votes yet.</p>
-          ) : (
-            <div className="space-y-3">
-              {destinationCounts.map(([name, count]) => (
-                <div key={name}>
-                  <div className="mb-1 flex justify-between text-xs">
-                    <span className="font-medium text-ink">{name}</span>
-                    <span className="text-slate">
-                      {count} {count === 1 ? 'family' : 'families'}
-                    </span>
-                  </div>
-                  <div className="h-2 rounded-full bg-cream overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-terracotta"
-                      style={{ width: `${(count / responses.length) * 100}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
+      {/* Ranked Activities */}
+      {activityCounts.length > 0 && (
         <section className="card p-5 sm:p-6">
           <h3 className="font-display text-lg font-semibold text-ink mb-4">Most Wanted Activities</h3>
-          {activityCounts.length === 0 ? (
-            <p className="text-xs text-slate">No activity votes yet.</p>
-          ) : (
-            <div className="space-y-3">
-              {activityCounts.map(([name, count]) => (
-                <div key={name}>
-                  <div className="mb-1 flex justify-between text-xs">
-                    <span className="font-medium text-ink">{name}</span>
-                    <span className="text-slate">
-                      {count} {count === 1 ? 'family' : 'families'}
-                    </span>
-                  </div>
-                  <div className="h-2 rounded-full bg-cream overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-jade"
-                      style={{ width: `${(count / responses.length) * 100}%` }}
-                    />
-                  </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {activityCounts.map(([name, count]) => (
+              <div key={name}>
+                <div className="mb-1 flex justify-between text-xs">
+                  <span className="font-medium text-ink">{name}</span>
+                  <span className="text-slate">
+                    {count} {count === 1 ? 'family' : 'families'}
+                  </span>
                 </div>
-              ))}
-            </div>
-          )}
+                <div className="h-2 rounded-full bg-cream overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-jade"
+                    style={{ width: `${(count / responses.length) * 100}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
-      </div>
+      )}
 
       {/* Filters & Search */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between no-print">
         <div className="flex flex-wrap gap-1.5">
           {[
             { id: 'all' as const, label: 'All Families' },
+            { id: 'location' as const, label: 'Has Location Dates' },
             { id: 'bathtub' as const, label: 'Needs Bathtub' },
             { id: 'car' as const, label: 'Needs Car/Driver' },
             { id: 'airbnb' as const, label: 'Airbnb / Whole Home' },
             { id: 'stroller' as const, label: 'Stroller / Step-free' },
-            { id: 'dietary' as const, label: 'Dietary Needs' },
           ].map((f) => (
             <button
               key={f.id}
@@ -413,7 +441,7 @@ export function Dashboard({
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate" />
           <input
             type="text"
-            placeholder="Search families or notes…"
+            placeholder="Search families, locations…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="input-field pl-9 py-1.5 text-xs"
@@ -424,33 +452,25 @@ export function Dashboard({
       {/* Family Cards */}
       <div className="grid gap-4 md:grid-cols-2">
         {filteredResponses.map((r) => {
-          const isOwner = currentUserId === r.ownerId;
+          const canManage = isOrganizer || Boolean(editTokens[r.id]);
           return (
             <article key={r.id} className="card p-5 flex flex-col gap-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="font-display text-lg font-semibold text-ink">{r.familyName}</h3>
-                    {!r.isShared && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-cream border border-sand px-2 py-0.5 text-[10px] font-medium text-slate">
-                        <Lock className="h-2.5 w-2.5" /> Private
-                      </span>
-                    )}
-                  </div>
+                  <h3 className="font-display text-lg font-semibold text-ink">{r.familyName}</h3>
                   <p className="text-xs text-slate">
                     {r.contactName}
                     {r.departureCity ? ` · From ${r.departureCity}` : ''}
-                    {r.contactInfo ? ` · ${r.contactInfo}` : ''}
                   </p>
                 </div>
 
-                {isOwner && (
+                {canManage && (
                   <div className="flex items-center gap-1 no-print">
                     <button
                       type="button"
                       onClick={() => onEdit(r)}
                       className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-sand text-slate hover:border-terracotta hover:text-terracotta"
-                      title="Edit your response"
+                      title="Edit response"
                       aria-label="Edit response"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
@@ -459,7 +479,7 @@ export function Dashboard({
                       type="button"
                       onClick={() => onDelete(r)}
                       className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-sand text-slate hover:border-red-300 hover:text-red-600"
-                      title="Delete your response"
+                      title="Delete response"
                       aria-label="Delete response"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -483,14 +503,45 @@ export function Dashboard({
                   {r.preferredTripDays}d)
                 </span>
                 <span className="rounded-lg bg-cream px-2.5 py-1 capitalize text-slate">
-                  {r.accommodationType} · {r.pacePreference} · {r.budgetTier}
+                  Stay: {r.accommodationType}
                 </span>
               </div>
 
+              {/* Location Date Constraints */}
+              {(r.locationDates ?? []).length > 0 && (
+                <div className="space-y-1.5">
+                  {r.locationDates.map((loc) => (
+                    <div
+                      key={loc.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs border ${
+                        loc.required
+                          ? 'bg-terracotta/5 border-terracotta/25 text-ink'
+                          : 'bg-jade-light/60 border-jade/25 text-ink'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <MapPin
+                          className={`h-3.5 w-3.5 ${
+                            loc.required ? 'text-terracotta' : 'text-jade'
+                          }`}
+                        />
+                        <span className="font-semibold">
+                          {loc.required ? 'Must be in' : 'Preferred:'} {loc.location}
+                        </span>
+                      </div>
+                      <span className="font-medium">
+                        {formatShortDate(loc.startDate)} – {formatShortDate(loc.endDate)}
+                      </span>
+                      {loc.note && (
+                        <p className="w-full pl-5 text-[11px] text-slate">{loc.note}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {/* Highlights / Flags */}
-              {(r.childAndStayNeeds.length > 0 ||
-                r.travelNeeds.length > 0 ||
-                r.dietaryNeeds.length > 0) && (
+              {(r.childAndStayNeeds.length > 0 || r.travelNeeds.length > 0) && (
                 <div className="space-y-2 border-t border-sand/60 pt-3">
                   {r.childAndStayNeeds.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
@@ -516,28 +567,6 @@ export function Dashboard({
                       ))}
                     </div>
                   )}
-                  {r.dietaryNeeds.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {r.dietaryNeeds.map((diet) => (
-                        <span
-                          key={diet}
-                          className="rounded-full bg-cream border border-sand px-2.5 py-0.5 text-[11px] font-medium text-ink"
-                        >
-                          {diet}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Places */}
-              {(r.destinations.length > 0 || r.customDestination) && (
-                <div className="text-xs">
-                  <span className="font-semibold text-ink">Places: </span>
-                  <span className="text-slate">
-                    {[...r.destinations, r.customDestination].filter(Boolean).join(', ')}
-                  </span>
                 </div>
               )}
 

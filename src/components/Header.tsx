@@ -1,20 +1,31 @@
-import type { User } from 'firebase/auth';
-import { Compass, Link2, Check, LogOut, LogIn, Settings2, LayoutDashboard, ClipboardList, MapPin } from 'lucide-react';
+import {
+  Compass,
+  Link2,
+  Check,
+  LogOut,
+  Settings2,
+  LayoutDashboard,
+  ClipboardList,
+  Shield,
+  KeyRound,
+} from 'lucide-react';
 import { useState } from 'react';
 
-export type ActiveTab = 'form' | 'dashboard' | 'guides';
+export type ActiveTab = 'form' | 'dashboard';
 
 interface HeaderProps {
   title: string;
   targetWindowLabel: string;
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
-  user: User | null;
-  onSignIn: () => void;
-  onSignOut: () => void;
+  inviteCode: string;
+  isOrganizer: boolean;
+  organizerConfigured: boolean;
+  onOpenOrganizerAuth: () => void;
+  onOrganizerLogout: () => void;
+  onLeaveInvite: () => void;
   onOpenSettings: () => void;
   responseCount: number;
-  canEditSettings: boolean;
 }
 
 export function Header({
@@ -22,22 +33,28 @@ export function Header({
   targetWindowLabel,
   activeTab,
   onTabChange,
-  user,
-  onSignIn,
-  onSignOut,
+  inviteCode,
+  isOrganizer,
+  organizerConfigured,
+  onOpenOrganizerAuth,
+  onOrganizerLogout,
+  onLeaveInvite,
   onOpenSettings,
   responseCount,
-  canEditSettings,
 }: HeaderProps) {
   const [copied, setCopied] = useState(false);
 
+  const shareUrl = `${window.location.origin}${window.location.pathname}${
+    inviteCode ? `?code=${encodeURIComponent(inviteCode)}` : ''
+  }`;
+
   const handleCopyLink = async () => {
     try {
-      await navigator.clipboard.writeText(window.location.origin + window.location.pathname);
+      await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2200);
     } catch {
-      window.prompt('Copy this link to share with family:', window.location.href);
+      window.prompt('Copy this unique invite link for family members:', shareUrl);
     }
   };
 
@@ -53,66 +70,70 @@ export function Header({
               <h1 className="font-display text-base sm:text-lg font-semibold leading-tight text-ink truncate">
                 {title}
               </h1>
-              <p className="text-[11px] font-medium text-slate truncate">{targetWindowLabel}</p>
+              <p className="text-[11px] font-medium text-slate truncate">
+                {targetWindowLabel}
+                {inviteCode ? ` · Code: ${inviteCode}` : ''}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-sand bg-white px-3 py-1.5 text-xs font-medium text-ink transition hover:border-terracotta/50 hover:text-terracotta"
-              title="Copy shareable link for family members"
-            >
-              {copied ? <Check className="h-3.5 w-3.5 text-jade" /> : <Link2 className="h-3.5 w-3.5" />}
-              {copied ? 'Link copied!' : 'Share Form'}
-            </button>
-
-            {canEditSettings && (
+            {inviteCode && (
               <button
                 type="button"
-                onClick={onOpenSettings}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-sand bg-white text-slate transition hover:border-ink/30 hover:text-ink"
-                title="Edit trip details"
-                aria-label="Edit trip details"
+                onClick={handleCopyLink}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-sand bg-white px-3 py-1.5 text-xs font-medium text-ink transition hover:border-terracotta/50 hover:text-terracotta"
+                title="Copy unique invite link with code embedded"
               >
-                <Settings2 className="h-4 w-4" />
+                {copied ? <Check className="h-3.5 w-3.5 text-jade" /> : <Link2 className="h-3.5 w-3.5" />}
+                {copied ? 'Link copied!' : 'Copy Invite Link'}
               </button>
             )}
 
-            {user ? (
-              <div className="flex items-center gap-2">
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName ?? 'User'}
-                    className="h-8 w-8 rounded-full border border-sand object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-jade text-xs font-semibold text-white">
-                    {(user.displayName ?? user.email ?? 'U')[0].toUpperCase()}
-                  </div>
-                )}
+            {isOrganizer ? (
+              <>
                 <button
                   type="button"
-                  onClick={onSignOut}
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sand bg-white px-2.5 py-1.5 text-xs font-medium text-ink transition hover:border-ink/30"
+                  title="Edit trip details and invite code"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">Trip Settings</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOrganizerLogout}
                   className="inline-flex items-center gap-1 rounded-xl border border-sand bg-white px-2.5 py-1.5 text-xs font-medium text-slate transition hover:text-ink"
-                  title="Sign out"
+                  title="Sign out of organizer mode"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  <span className="hidden md:inline">Sign out</span>
+                  <span className="hidden md:inline">Lock</span>
                 </button>
-              </div>
+              </>
             ) : (
-              <button
-                type="button"
-                onClick={onSignIn}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink/90"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                Sign in with Google
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={onOpenOrganizerAuth}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sand bg-white px-2.5 py-1.5 text-xs font-medium text-slate transition hover:text-ink"
+                  title="Organizer settings login"
+                >
+                  <Shield className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">
+                    {organizerConfigured ? 'Organizer' : 'Set up Organizer'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onLeaveInvite}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-sand bg-white text-slate transition hover:text-ink"
+                  title="Change invite code"
+                  aria-label="Change invite code"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -122,10 +143,9 @@ export function Header({
             { id: 'form' as const, label: 'Family Form', icon: ClipboardList },
             {
               id: 'dashboard' as const,
-              label: `Responses${user && responseCount > 0 ? ` (${responseCount})` : ''}`,
+              label: `Responses${responseCount > 0 ? ` (${responseCount})` : ''}`,
               icon: LayoutDashboard,
             },
-            { id: 'guides' as const, label: 'Destination Ideas', icon: MapPin },
           ].map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
             return (

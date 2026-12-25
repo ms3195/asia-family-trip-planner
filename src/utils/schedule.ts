@@ -1,4 +1,4 @@
-import type { FamilyResponse } from '../types';
+import type { FamilyResponse, LocationDateConstraint } from '../types';
 
 export interface OverlapResult {
   rangeStart: string;
@@ -8,6 +8,17 @@ export interface OverlapResult {
   bestEnd: string | null;
   bestCount: number;
   bestFamilies: string[];
+}
+
+export interface LocationDateGroup {
+  location: string;
+  entries: Array<{
+    familyId: string;
+    familyName: string;
+    constraint: LocationDateConstraint;
+  }>;
+  overlapStart: string | null;
+  overlapEnd: string | null;
 }
 
 function parseDateUTC(dateStr: string): number {
@@ -46,15 +57,25 @@ export function computeScheduleOverlap(responses: FamilyResponse[]): OverlapResu
     return { name: r.familyName, start, end };
   });
 
+  // Also include any locationDates outside the overall window so bars never clip
+  for (const r of valid) {
+    for (const loc of r.locationDates ?? []) {
+      if (loc.startDate && loc.endDate && loc.startDate <= loc.endDate) {
+        const ls = parseDateUTC(loc.startDate);
+        const le = parseDateUTC(loc.endDate);
+        if (ls < minMs) minMs = ls;
+        if (le > maxMs) maxMs = le;
+      }
+    }
+  }
+
   const totalDays = Math.max(1, Math.round((maxMs - minMs) / dayMs) + 1);
 
-  // Sample day-by-day to find the contiguous window with maximum overlapping families
   let bestCount = 0;
   let bestStartMs: number | null = null;
   let bestEndMs: number | null = null;
   let bestFamilies: string[] = [];
 
-  // Limit loop guard to 366 days to stay snappy
   const spanDays = Math.min(totalDays, 366);
   let currentCount = 0;
   let currentStart: number | null = null;
@@ -98,6 +119,53 @@ export function computeScheduleOverlap(responses: FamilyResponse[]): OverlapResu
   };
 }
 
+export function groupLocationDates(responses: FamilyResponse[]): LocationDateGroup[] {
+  const map = new Map<string, LocationDateGroup>();
+  for (const r of responses) {
+    for (const c of r.locationDates ?? []) {
+      const cleaned = c.location.trim();
+      if (!cleaned || !c.startDate || !c.endDate) continue;
+      const key = cleaned.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          location: cleaned,
+          entries: [],
+          overlapStart: null,
+          overlapEnd: null,
+        });
+      }
+      map.get(key)!.entries.push({
+        familyId: r.id,
+        familyName: r.familyName,
+        constraint: c,
+      });
+    }
+  }
+
+  const groups = [...map.values()].map((group) => {
+    group.entries.sort((a, b) => a.constraint.startDate.localeCompare(b.constraint.startDate));
+    if (group.entries.length >= 2) {
+      let maxStart = group.entries[0].constraint.startDate;
+      let minEnd = group.entries[0].constraint.endDate;
+      for (const e of group.entries.slice(1)) {
+        if (e.constraint.startDate > maxStart) maxStart = e.constraint.startDate;
+        if (e.constraint.endDate < minEnd) minEnd = e.constraint.endDate;
+      }
+      if (maxStart <= minEnd) {
+        group.overlapStart = maxStart;
+        group.overlapEnd = minEnd;
+      }
+    }
+    return group;
+  });
+
+  return groups.sort((a, b) => {
+    const aStart = a.entries[0]?.constraint.startDate ?? '';
+    const bStart = b.entries[0]?.constraint.startDate ?? '';
+    return aStart.localeCompare(bStart);
+  });
+}
+
 export function getBarPosition(
   startDate: string,
   endDate: string,
@@ -118,8 +186,7 @@ export function getBarPosition(
 export function exportResponsesToCsv(responses: FamilyResponse[]): string {
   const headers = [
     'Family Name',
-    'Contact',
-    'Contact Info',
+    'Primary Contact',
     'Departure City',
     'Adults',
     'Children',
@@ -129,20 +196,15 @@ export function exportResponsesToCsv(responses: FamilyResponse[]): string {
     'Flexible',
     'Trip Days',
     'Blackout Notes',
-    'Destinations',
-    'Custom Destination',
+    'Location Dates',
     'Activities',
     'Wishlist Notes',
     'Travel Needs',
-    'Dietary Needs',
     'Travel Notes',
-    'Pace',
-    'Budget',
     'Accommodation',
     'Child & Stay Needs',
     'Stay Notes',
     'Extra Notes',
-    'Shared',
     'Updated At',
   ];
 
@@ -154,11 +216,20 @@ export function exportResponsesToCsv(responses: FamilyResponse[]): string {
     return str;
   };
 
+  const formatLocDates = (items: LocationDateConstraint[]) =>
+    (items ?? [])
+      .map(
+        (c) =>
+          `${c.location}: ${c.startDate} to ${c.endDate} (${c.required ? 'Must' : 'Preferred'})${
+            c.note ? ` [${c.note}]` : ''
+          }`
+      )
+      .join('; ');
+
   const rows = responses.map((r) =>
     [
       r.familyName,
       r.contactName,
-      r.contactInfo,
       r.departureCity,
       r.adultsCount,
       r.childrenCount,
@@ -168,20 +239,15 @@ export function exportResponsesToCsv(responses: FamilyResponse[]): string {
       r.flexibleDates ? 'Yes' : 'No',
       r.preferredTripDays,
       r.blackoutNotes,
-      r.destinations.join('; '),
-      r.customDestination,
+      formatLocDates(r.locationDates),
       r.activities.join('; '),
       r.wishlistNotes,
       r.travelNeeds.join('; '),
-      r.dietaryNeeds.join('; '),
       r.travelNotes,
-      r.pacePreference,
-      r.budgetTier,
       r.accommodationType,
       r.childAndStayNeeds.join('; '),
       r.stayNotes,
       r.extraNotes,
-      r.isShared ? 'Yes' : 'No',
       r.updatedAt,
     ]
       .map(escape)

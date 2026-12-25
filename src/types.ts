@@ -1,13 +1,18 @@
-export type PacePreference = 'relaxed' | 'balanced' | 'packed';
-export type BudgetTier = 'budget' | 'moderate' | 'comfortable' | 'luxury';
 export type AccommodationType = 'airbnb' | 'hotel' | 'either';
+
+export interface LocationDateConstraint {
+  id: string;
+  location: string;
+  startDate: string;
+  endDate: string;
+  required: boolean;
+  note: string;
+}
 
 export interface FamilyResponse {
   id: string;
-  ownerId: string;
   familyName: string;
   contactName: string;
-  contactInfo: string;
   departureCity: string;
   adultsCount: number;
   childrenCount: number;
@@ -17,31 +22,31 @@ export interface FamilyResponse {
   flexibleDates: boolean;
   preferredTripDays: number;
   blackoutNotes: string;
-  destinations: string[];
-  customDestination: string;
+  locationDates: LocationDateConstraint[];
   activities: string[];
   wishlistNotes: string;
   travelNeeds: string[];
-  dietaryNeeds: string[];
   travelNotes: string;
-  pacePreference: PacePreference;
-  budgetTier: BudgetTier;
   accommodationType: AccommodationType;
   childAndStayNeeds: string[];
   stayNotes: string;
   extraNotes: string;
-  isShared: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
-export type FamilyResponseInput = Omit<FamilyResponse, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>;
+export type FamilyResponseInput = Omit<FamilyResponse, 'id' | 'createdAt' | 'updatedAt'>;
 
-export interface TripSettings {
-  ownerId: string;
+export interface PublicTripSettings {
   title: string;
   subtitle: string;
   targetWindowLabel: string;
   rsvpDeadline: string;
-  updatedAt: string;
+  hasInviteCode: boolean;
+  organizerConfigured: boolean;
+}
+
+export interface OrganizerTripSettings extends PublicTripSettings {
+  inviteCode: string;
+  organizerEmail: string;
 }

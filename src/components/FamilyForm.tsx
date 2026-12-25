@@ -10,28 +10,24 @@ import {
   Sparkles,
   Plus,
   X,
-  Lock,
-  Globe,
+  Trash2,
 } from 'lucide-react';
 import {
   ACCOMMODATION_OPTIONS,
   ACTIVITY_OPTIONS,
-  BUDGET_OPTIONS,
   CHILD_STAY_OPTIONS,
-  DESTINATION_OPTIONS,
-  DIETARY_OPTIONS,
-  PACE_OPTIONS,
+  LOCATION_SUGGESTIONS,
   TRAVEL_NEED_OPTIONS,
   createDefaultFormInput,
+  createLocationDateRow,
 } from '../constants';
-import type { FamilyResponse, FamilyResponseInput } from '../types';
+import type { FamilyResponse, FamilyResponseInput, LocationDateConstraint } from '../types';
 
 interface FamilyFormProps {
   existingResponse: FamilyResponse | null;
   onSubmit: (data: FamilyResponseInput, editingId: string | null) => Promise<void>;
   submitting: boolean;
   onResetNew?: () => void;
-  isSignedIn: boolean;
 }
 
 function toggleItem(list: string[], item: string): string[] {
@@ -43,7 +39,6 @@ export function FamilyForm({
   onSubmit,
   submitting,
   onResetNew,
-  isSignedIn,
 }: FamilyFormProps) {
   const [form, setForm] = useState<FamilyResponseInput>(createDefaultFormInput);
   const [newAge, setNewAge] = useState('');
@@ -54,7 +49,6 @@ export function FamilyForm({
       setForm({
         familyName: existingResponse.familyName,
         contactName: existingResponse.contactName,
-        contactInfo: existingResponse.contactInfo,
         departureCity: existingResponse.departureCity,
         adultsCount: existingResponse.adultsCount,
         childrenCount: existingResponse.childrenCount,
@@ -64,20 +58,15 @@ export function FamilyForm({
         flexibleDates: existingResponse.flexibleDates,
         preferredTripDays: existingResponse.preferredTripDays,
         blackoutNotes: existingResponse.blackoutNotes,
-        destinations: existingResponse.destinations,
-        customDestination: existingResponse.customDestination,
+        locationDates: existingResponse.locationDates ?? [],
         activities: existingResponse.activities,
         wishlistNotes: existingResponse.wishlistNotes,
         travelNeeds: existingResponse.travelNeeds,
-        dietaryNeeds: existingResponse.dietaryNeeds,
         travelNotes: existingResponse.travelNotes,
-        pacePreference: existingResponse.pacePreference,
-        budgetTier: existingResponse.budgetTier,
         accommodationType: existingResponse.accommodationType,
         childAndStayNeeds: existingResponse.childAndStayNeeds,
         stayNotes: existingResponse.stayNotes,
         extraNotes: existingResponse.extraNotes,
-        isShared: existingResponse.isShared,
       });
     } else {
       setForm(createDefaultFormInput());
@@ -107,6 +96,38 @@ export function FamilyForm({
     }));
   };
 
+  const handleAddLocationDate = () => {
+    setForm((prev) => ({
+      ...prev,
+      locationDates: [
+        ...prev.locationDates,
+        createLocationDateRow({
+          startDate: prev.earliestDate || '2027-06-14',
+          endDate: prev.latestDate || '2027-06-20',
+        }),
+      ],
+    }));
+  };
+
+  const handleUpdateLocationDate = (
+    id: string,
+    patch: Partial<LocationDateConstraint>
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      locationDates: prev.locationDates.map((row) =>
+        row.id === id ? { ...row, ...patch } : row
+      ),
+    }));
+  };
+
+  const handleRemoveLocationDate = (id: string) => {
+    setForm((prev) => ({
+      ...prev,
+      locationDates: prev.locationDates.filter((row) => row.id !== id),
+    }));
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -120,12 +141,28 @@ export function FamilyForm({
       return;
     }
     if (!form.earliestDate || !form.latestDate) {
-      setErrorMsg('Please pick both your earliest arrival and latest return dates.');
+      setErrorMsg('Please pick both your earliest departure and latest return dates.');
       return;
     }
     if (form.earliestDate > form.latestDate) {
-      setErrorMsg('Your latest return date must be on or after your earliest arrival date.');
+      setErrorMsg('Your latest return date must be on or after your earliest departure date.');
       return;
+    }
+
+    const cleanedLocDates = form.locationDates.filter(
+      (r) => r.location.trim() || r.note.trim()
+    );
+    for (const row of cleanedLocDates) {
+      if (!row.location.trim()) {
+        setErrorMsg('Each specific location date entry needs a location name.');
+        return;
+      }
+      if (!row.startDate || !row.endDate || row.startDate > row.endDate) {
+        setErrorMsg(
+          `Please make sure the end date for "${row.location}" is on or after the start date.`
+        );
+        return;
+      }
     }
 
     await onSubmit(
@@ -133,10 +170,13 @@ export function FamilyForm({
         ...form,
         familyName: form.familyName.trim(),
         contactName: form.contactName.trim(),
-        contactInfo: form.contactInfo.trim(),
         departureCity: form.departureCity.trim(),
         blackoutNotes: form.blackoutNotes.trim(),
-        customDestination: form.customDestination.trim(),
+        locationDates: cleanedLocDates.map((r) => ({
+          ...r,
+          location: r.location.trim(),
+          note: r.note.trim(),
+        })),
         wishlistNotes: form.wishlistNotes.trim(),
         travelNotes: form.travelNotes.trim(),
         stayNotes: form.stayNotes.trim(),
@@ -148,11 +188,17 @@ export function FamilyForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      <datalist id="location-suggestions">
+        {LOCATION_SUGGESTIONS.map((loc) => (
+          <option key={loc} value={loc} />
+        ))}
+      </datalist>
+
       {existingResponse && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-jade/30 bg-jade-light px-4 py-3 text-sm text-jade">
           <div className="flex items-center gap-2 font-medium">
             <Check className="h-4 w-4" />
-            Editing your saved response for <strong>{existingResponse.familyName}</strong>
+            Editing saved response for <strong>{existingResponse.familyName}</strong>
           </div>
           {onResetNew && (
             <button
@@ -187,7 +233,7 @@ export function FamilyForm({
           </div>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-3">
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-ink">
               Family Name <span className="text-terracotta">*</span>
@@ -205,7 +251,7 @@ export function FamilyForm({
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-ink">
-              Primary Contact <span className="text-terracotta">*</span>
+              Primary Contact Name <span className="text-terracotta">*</span>
             </label>
             <input
               type="text"
@@ -228,20 +274,6 @@ export function FamilyForm({
               placeholder="e.g., San Francisco (SFO)"
               value={form.departureCity}
               onChange={(e) => setForm({ ...form, departureCity: e.target.value })}
-              className="input-field"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-ink">
-              Phone / WhatsApp (Optional)
-            </label>
-            <input
-              type="text"
-              maxLength={120}
-              placeholder="e.g., +1 (555) 123-4567"
-              value={form.contactInfo}
-              onChange={(e) => setForm({ ...form, contactInfo: e.target.value })}
               className="input-field"
             />
           </div>
@@ -328,16 +360,18 @@ export function FamilyForm({
         )}
       </section>
 
-      {/* Section 2: Timeline */}
+      {/* Section 2: Timeline & Specific Dates Needed by Location */}
       <section className="card p-5 sm:p-7">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-jade/10 text-jade">
             <Calendar className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="font-display text-lg font-semibold text-ink">2. Travel Timeline</h2>
+            <h2 className="font-display text-lg font-semibold text-ink">
+              2. Travel Timeline & Dates by Location
+            </h2>
             <p className="text-xs text-slate">
-              We'll automatically find the best overlapping window across all families.
+              Share your overall window plus any specific dates you must be in a certain place.
             </p>
           </div>
         </div>
@@ -375,13 +409,13 @@ export function FamilyForm({
             </label>
             <input
               type="number"
-              min={3}
+              min={1}
               max={60}
               value={form.preferredTripDays}
               onChange={(e) =>
                 setForm({
                   ...form,
-                  preferredTripDays: Math.max(3, Math.min(60, Number(e.target.value) || 10)),
+                  preferredTripDays: Math.max(1, Math.min(60, Number(e.target.value) || 10)),
                 })
               }
               className="input-field"
@@ -396,8 +430,127 @@ export function FamilyForm({
             onChange={(e) => setForm({ ...form, flexibleDates: e.target.checked })}
             className="h-4 w-4 rounded border-sand text-terracotta focus:ring-terracotta"
           />
-          Our dates are flexible by a few days
+          Our overall dates are flexible by a few days
         </label>
+
+        {/* Specific Dates Needed by Location */}
+        <div className="mt-6 rounded-2xl border border-sand bg-cream/50 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <div>
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                <MapPin className="h-4 w-4 text-terracotta" />
+                Specific Dates Needed by Location
+              </div>
+              <p className="text-xs text-slate">
+                e.g., <em>"Must be in Taiwan June 14 – June 20"</em>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleAddLocationDate}
+              className="btn-secondary py-1.5 px-3 text-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Location Dates
+            </button>
+          </div>
+
+          {form.locationDates.length === 0 ? (
+            <p className="text-xs text-slate/80 italic">
+              No specific location dates added yet. Click "Add Location Dates" if you need to be in a
+              city or country on certain dates.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {form.locationDates.map((row) => (
+                <div
+                  key={row.id}
+                  className="rounded-xl border border-sand bg-white p-3.5 space-y-3"
+                >
+                  <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
+                    <div className="sm:col-span-4">
+                      <label className="mb-1 block text-[11px] font-semibold text-ink">
+                        Location
+                      </label>
+                      <input
+                        type="text"
+                        list="location-suggestions"
+                        maxLength={80}
+                        placeholder="e.g., Taiwan"
+                        value={row.location}
+                        onChange={(e) =>
+                          handleUpdateLocationDate(row.id, { location: e.target.value })
+                        }
+                        className="input-field py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="mb-1 block text-[11px] font-semibold text-ink">
+                        From
+                      </label>
+                      <input
+                        type="date"
+                        value={row.startDate}
+                        onChange={(e) =>
+                          handleUpdateLocationDate(row.id, { startDate: e.target.value })
+                        }
+                        className="input-field py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="mb-1 block text-[11px] font-semibold text-ink">
+                        To
+                      </label>
+                      <input
+                        type="date"
+                        value={row.endDate}
+                        onChange={(e) =>
+                          handleUpdateLocationDate(row.id, { endDate: e.target.value })
+                        }
+                        className="input-field py-2 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveLocationDate(row.id)}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-sand text-slate hover:border-red-300 hover:text-red-600"
+                        title="Remove location dates"
+                        aria-label="Remove location dates"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+                    <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs font-medium text-ink">
+                      <input
+                        type="checkbox"
+                        checked={row.required}
+                        onChange={(e) =>
+                          handleUpdateLocationDate(row.id, { required: e.target.checked })
+                        }
+                        className="h-4 w-4 rounded border-sand text-terracotta focus:ring-terracotta"
+                      />
+                      Must be there on these dates
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={200}
+                      placeholder="Optional note (e.g., family wedding on June 17)"
+                      value={row.note}
+                      onChange={(e) =>
+                        handleUpdateLocationDate(row.id, { note: e.target.value })
+                      }
+                      className="input-field py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="mt-4">
           <label className="mb-1.5 block text-xs font-semibold text-ink">
@@ -406,7 +559,7 @@ export function FamilyForm({
           <textarea
             rows={2}
             maxLength={600}
-            placeholder="e.g., Kids finish school June 14; can't travel during July 4th week."
+            placeholder="e.g., Kids finish school June 13; can't travel during July 4th week."
             value={form.blackoutNotes}
             onChange={(e) => setForm({ ...form, blackoutNotes: e.target.value })}
             className="input-field"
@@ -414,88 +567,51 @@ export function FamilyForm({
         </div>
       </section>
 
-      {/* Section 3: Destinations & Activities */}
+      {/* Section 3: Things To Do */}
       <section className="card p-5 sm:p-7">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-terracotta/10 text-terracotta">
-            <MapPin className="h-5 w-5" />
+            <Sparkles className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="font-display text-lg font-semibold text-ink">
-              3. Places & Things To Do
-            </h2>
-            <p className="text-xs text-slate">Pick everywhere your family would be excited to go.</p>
+            <h2 className="font-display text-lg font-semibold text-ink">3. Things To Do</h2>
+            <p className="text-xs text-slate">
+              What activities or experiences would your family love?
+            </p>
           </div>
         </div>
 
-        <div>
-          <span className="mb-2.5 block text-xs font-semibold text-ink">Preferred Destinations</span>
-          <div className="flex flex-wrap gap-2">
-            {DESTINATION_OPTIONS.map((dest) => {
-              const selected = form.destinations.includes(dest);
-              return (
-                <button
-                  key={dest}
-                  type="button"
-                  onClick={() =>
-                    setForm({ ...form, destinations: toggleItem(form.destinations, dest) })
-                  }
-                  className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
-                    selected
-                      ? 'border-terracotta bg-terracotta text-white shadow-sm'
-                      : 'border-sand bg-cream/50 text-ink hover:border-terracotta/50'
-                  }`}
-                >
-                  {selected && <Check className="mr-1 inline h-3 w-3" />}
-                  {dest}
-                </button>
-              );
-            })}
-          </div>
-          <input
-            type="text"
-            maxLength={200}
-            placeholder="Other cities or countries in mind? (e.g., Hokkaido, Da Nang, Penang)"
-            value={form.customDestination}
-            onChange={(e) => setForm({ ...form, customDestination: e.target.value })}
-            className="input-field mt-3"
-          />
-        </div>
-
-        <div className="mt-6">
-          <span className="mb-2.5 block text-xs font-semibold text-ink">Things We Want To Do</span>
-          <div className="flex flex-wrap gap-2">
-            {ACTIVITY_OPTIONS.map((act) => {
-              const selected = form.activities.includes(act);
-              return (
-                <button
-                  key={act}
-                  type="button"
-                  onClick={() =>
-                    setForm({ ...form, activities: toggleItem(form.activities, act) })
-                  }
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
-                    selected
-                      ? 'border-jade bg-jade text-white shadow-sm'
-                      : 'border-sand bg-white text-ink hover:border-jade/50'
-                  }`}
-                >
-                  {selected && <Check className="mr-1 inline h-3 w-3" />}
-                  {act}
-                </button>
-              );
-            })}
-          </div>
+        <div className="flex flex-wrap gap-2">
+          {ACTIVITY_OPTIONS.map((act) => {
+            const selected = form.activities.includes(act);
+            return (
+              <button
+                key={act}
+                type="button"
+                onClick={() =>
+                  setForm({ ...form, activities: toggleItem(form.activities, act) })
+                }
+                className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                  selected
+                    ? 'border-jade bg-jade text-white shadow-sm'
+                    : 'border-sand bg-white text-ink hover:border-jade/50'
+                }`}
+              >
+                {selected && <Check className="mr-1 inline h-3 w-3" />}
+                {act}
+              </button>
+            );
+          })}
         </div>
 
         <div className="mt-4">
           <label className="mb-1.5 block text-xs font-semibold text-ink">
-            Must-Do / Dream Experiences
+            Must-Do / Wish List Notes
           </label>
           <textarea
             rows={2}
             maxLength={1000}
-            placeholder="e.g., Private sushi class, riding the Shinkansen, gentle beach day for grandparents."
+            placeholder="e.g., Night market dinner, riding the bullet train, gentle beach day for grandparents."
             value={form.wishlistNotes}
             onChange={(e) => setForm({ ...form, wishlistNotes: e.target.value })}
             className="input-field"
@@ -503,7 +619,7 @@ export function FamilyForm({
         </div>
       </section>
 
-      {/* Section 4: Travel, Mobility & Dietary */}
+      {/* Section 4: Travel & Mobility Restrictions */}
       <section className="card p-5 sm:p-7">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-light text-amber">
@@ -514,7 +630,7 @@ export function FamilyForm({
               4. Travel & Mobility Restrictions
             </h2>
             <p className="text-xs text-slate">
-              Flag car needs, walking limits, allergies, pace, and comfort level.
+              Flag car needs, driver requirements, stroller access, or walking limits.
             </p>
           </div>
         </div>
@@ -543,76 +659,6 @@ export function FamilyForm({
               </label>
             );
           })}
-        </div>
-
-        <div className="mt-6">
-          <span className="mb-2.5 block text-xs font-semibold text-ink">Dietary Needs & Allergies</span>
-          <div className="flex flex-wrap gap-2">
-            {DIETARY_OPTIONS.map((diet) => {
-              const selected = form.dietaryNeeds.includes(diet);
-              return (
-                <button
-                  key={diet}
-                  type="button"
-                  onClick={() =>
-                    setForm({ ...form, dietaryNeeds: toggleItem(form.dietaryNeeds, diet) })
-                  }
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
-                    selected
-                      ? 'border-ink bg-ink text-white'
-                      : 'border-sand bg-white text-ink hover:border-ink/30'
-                  }`}
-                >
-                  {selected && <Check className="mr-1 inline h-3 w-3" />}
-                  {diet}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="mt-6 grid gap-5 sm:grid-cols-2">
-          <div>
-            <span className="mb-2 block text-xs font-semibold text-ink">Daily Pace</span>
-            <div className="grid grid-cols-3 gap-2">
-              {PACE_OPTIONS.map((p) => (
-                <button
-                  key={p.value}
-                  type="button"
-                  onClick={() => setForm({ ...form, pacePreference: p.value })}
-                  className={`rounded-xl border p-2.5 text-left transition ${
-                    form.pacePreference === p.value
-                      ? 'border-terracotta bg-terracotta/5 ring-1 ring-terracotta'
-                      : 'border-sand bg-white hover:border-ink/20'
-                  }`}
-                >
-                  <div className="text-xs font-semibold text-ink">{p.label}</div>
-                  <div className="mt-0.5 text-[10px] leading-tight text-slate">{p.desc}</div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <span className="mb-2 block text-xs font-semibold text-ink">Comfort / Budget Tier</span>
-            <div className="grid grid-cols-2 gap-2">
-              {BUDGET_OPTIONS.map((b) => (
-                <button
-                  key={b.value}
-                  type="button"
-                  onClick={() => setForm({ ...form, budgetTier: b.value })}
-                  className={`rounded-xl border px-3 py-2 text-left transition ${
-                    form.budgetTier === b.value
-                      ? 'border-terracotta bg-terracotta/5 ring-1 ring-terracotta'
-                      : 'border-sand bg-white hover:border-ink/20'
-                  }`}
-                >
-                  <div className="text-xs font-semibold text-ink">{b.label}</div>
-                  <div className="text-[10px] text-slate">{b.desc}</div>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
 
         <div className="mt-4">
@@ -703,7 +749,7 @@ export function FamilyForm({
           <textarea
             rows={2}
             maxLength={800}
-            placeholder="e.g., Our 2-year-old won't take showers yet, so a bathtub is a must! A washer/dryer saves us packing."
+            placeholder="e.g., Our 2-year-old needs a bathtub; an in-unit washer/dryer helps a lot."
             value={form.stayNotes}
             onChange={(e) => setForm({ ...form, stayNotes: e.target.value })}
             className="input-field"
@@ -711,16 +757,11 @@ export function FamilyForm({
         </div>
       </section>
 
-      {/* Section 6: Final Notes & Privacy */}
+      {/* Section 6: Final Notes & Submit */}
       <section className="card p-5 sm:p-7">
-        <div className="mb-4 flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-cream border border-sand text-ink">
-            <Sparkles className="h-5 w-5" />
-          </div>
-          <div>
-            <h2 className="font-display text-lg font-semibold text-ink">6. Anything Else?</h2>
-            <p className="text-xs text-slate">Special celebrations, birthdays, or questions.</p>
-          </div>
+        <div className="mb-4">
+          <h2 className="font-display text-lg font-semibold text-ink">6. Anything Else?</h2>
+          <p className="text-xs text-slate">Special celebrations, birthdays, or questions.</p>
         </div>
 
         <textarea
@@ -732,40 +773,14 @@ export function FamilyForm({
           className="input-field"
         />
 
-        <div className="mt-5 flex flex-col gap-4 rounded-xl border border-sand bg-cream/50 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <label className="flex cursor-pointer items-start gap-3">
-            <input
-              type="checkbox"
-              checked={form.isShared}
-              onChange={(e) => setForm({ ...form, isShared: e.target.checked })}
-              className="mt-1 h-4 w-4 rounded border-sand text-terracotta focus:ring-terracotta"
-            />
-            <div>
-              <div className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-                {form.isShared ? (
-                  <Globe className="h-3.5 w-3.5 text-jade" />
-                ) : (
-                  <Lock className="h-3.5 w-3.5 text-slate" />
-                )}
-                Share with the rest of the family group
-              </div>
-              <p className="text-xs text-slate">
-                {form.isShared
-                  ? 'Other signed-in family members can view this in the group summary to coordinate dates and stays.'
-                  : 'Kept private to your account only — others will not see this submission.'}
-              </p>
-            </div>
-          </label>
-
-          <button type="submit" disabled={submitting} className="btn-primary shrink-0 sm:min-w-[200px]">
+        <div className="mt-5 flex justify-end">
+          <button type="submit" disabled={submitting} className="btn-primary sm:min-w-[220px]">
             <Send className="h-4 w-4" />
             {submitting
               ? 'Saving…'
               : existingResponse
-              ? 'Update My Response'
-              : isSignedIn
-              ? 'Submit Requirements'
-              : 'Sign In & Submit'}
+              ? 'Update Response'
+              : 'Submit Family Requirements'}
           </button>
         </div>
       </section>

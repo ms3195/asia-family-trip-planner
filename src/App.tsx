@@ -1,58 +1,66 @@
-import { useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { useCallback, useEffect, useState } from 'react';
+import { Calendar, CheckCircle2, AlertCircle, Link2, Check } from 'lucide-react';
 import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  onSnapshot,
-  query,
-  setDoc,
-  updateDoc,
-  where,
-  type Unsubscribe,
-} from 'firebase/firestore';
-import { Calendar, CheckCircle2, AlertCircle, ExternalLink, Link2, Check } from 'lucide-react';
-import {
-  auth,
-  db,
-  handleFirestoreError,
-  isEmbeddedFrame,
-  normalizeLocalhostUrl,
-  OperationType,
-  signInWithGooglePopup,
-  signOutUser,
-} from './firebase';
-import { DEFAULT_TRIP_SETTINGS, TRIP_SETTINGS_DOC_ID } from './constants';
-import type { FamilyResponse, FamilyResponseInput, TripSettings } from './types';
+  clearInviteCode,
+  clearOrganizerToken,
+  createResponse,
+  deleteResponse,
+  fetchOrganizerSettings,
+  fetchPublicTrip,
+  fetchResponses,
+  getEditTokens,
+  getOrganizerToken,
+  getSavedInviteCode,
+  loginOrganizer,
+  logoutOrganizer,
+  removeEditToken,
+  saveEditToken,
+  saveInviteCode,
+  saveOrganizerSettings,
+  saveOrganizerToken,
+  setupOrganizer,
+  updateResponse,
+  verifyInviteCode,
+} from './api';
+import { DEFAULT_TRIP_SETTINGS } from './constants';
+import type {
+  FamilyResponse,
+  FamilyResponseInput,
+  OrganizerTripSettings,
+  PublicTripSettings,
+} from './types';
 import { Header, type ActiveTab } from './components/Header';
+import { InviteGate } from './components/InviteGate';
+import { OrganizerAuthModal } from './components/OrganizerAuthModal';
 import { FamilyForm } from './components/FamilyForm';
 import { Dashboard } from './components/Dashboard';
-import { DestinationsGuide } from './components/DestinationsGuide';
 import { TripSettingsModal } from './components/TripSettingsModal';
 import { formatShortDate } from './utils/schedule';
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('form');
+  const [trip, setTrip] = useState<PublicTripSettings>(DEFAULT_TRIP_SETTINGS);
+  const [organizerSettings, setOrganizerSettings] = useState<OrganizerTripSettings | null>(null);
+  const [bootLoading, setBootLoading] = useState(true);
 
-  const [sharedResponses, setSharedResponses] = useState<FamilyResponse[]>([]);
-  const [ownResponses, setOwnResponses] = useState<FamilyResponse[]>([]);
-  const [loadingResponses, setLoadingResponses] = useState(false);
+  const [inviteCode, setInviteCode] = useState<string>('');
+  const [verifyingInvite, setVerifyingInvite] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
-  const [tripSettings, setTripSettings] = useState<TripSettings | null>(null);
+  const [sessionToken, setSessionToken] = useState<string>(() => getOrganizerToken());
+  const [organizerAuthOpen, setOrganizerAuthOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('form');
+  const [responses, setResponses] = useState<FamilyResponse[]>([]);
+  const [loadingResponses, setLoadingResponses] = useState(false);
+  const [editTokens, setEditTokens] = useState<Record<string, string>>(() => getEditTokens());
 
   const [editingResponse, setEditingResponse] = useState<FamilyResponse | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [authPopupHint, setAuthPopupHint] = useState(false);
   const [copiedHero, setCopiedHero] = useState(false);
 
-  useEffect(() => {
-    normalizeLocalhostUrl();
-  }, []);
+  const isOrganizer = Boolean(sessionToken && organizerSettings);
 
   useEffect(() => {
     if (!toast) return;
@@ -60,192 +68,179 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Auth listener + gated Firestore subscriptions
-  useEffect(() => {
-    let unsubShared: Unsubscribe | null = null;
-    let unsubOwn: Unsubscribe | null = null;
-    let unsubSettings: Unsubscribe | null = null;
-
-    const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
-      unsubShared?.();
-      unsubOwn?.();
-      unsubSettings?.();
-      unsubShared = null;
-      unsubOwn = null;
-      unsubSettings = null;
-
-      setUser(currentUser);
-      setAuthReady(true);
-
-      if (!currentUser) {
-        setSharedResponses([]);
-        setOwnResponses([]);
-        setTripSettings(null);
-        setLoadingResponses(false);
-        return;
-      }
-
+  const loadResponses = useCallback(
+    async (opts: { inviteCode?: string; sessionToken?: string }) => {
       setLoadingResponses(true);
+      try {
+        const list = await fetchResponses(opts);
+        setResponses(list);
+      } catch (err) {
+        setToast({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Could not load responses.',
+        });
+      } finally {
+        setLoadingResponses(false);
+      }
+    },
+    []
+  );
 
-      // Shared family responses
-      const qShared = query(collection(db, 'familyResponses'), where('isShared', '==', true));
-      unsubShared = onSnapshot(
-        qShared,
-        (snap) => {
-          const items: FamilyResponse[] = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<FamilyResponse, 'id'>),
-          }));
-          setSharedResponses(items);
-          setLoadingResponses(false);
-        },
-        (err) => {
-          setLoadingResponses(false);
+  // Initial load: trip metadata, organizer session (if saved), and invite code from URL/localStorage
+  useEffect(() => {
+    let cancelled = false;
+    async function boot() {
+      try {
+        const publicInfo = await fetchPublicTrip();
+        if (cancelled) return;
+        setTrip(publicInfo);
+
+        let activeOrgToken = getOrganizerToken();
+        if (activeOrgToken) {
           try {
-            handleFirestoreError(err, OperationType.LIST, 'familyResponses');
+            const orgSettings = await fetchOrganizerSettings(activeOrgToken);
+            if (!cancelled) {
+              setOrganizerSettings(orgSettings);
+              setInviteCode(orgSettings.inviteCode);
+              saveInviteCode(orgSettings.inviteCode);
+              await loadResponses({ sessionToken: activeOrgToken });
+              setBootLoading(false);
+              return;
+            }
           } catch {
-            setToast({ type: 'error', text: 'Could not load shared family responses.' });
+            clearOrganizerToken();
+            setSessionToken('');
+            activeOrgToken = '';
           }
         }
-      );
 
-      // Current user's own responses (includes private ones)
-      const qOwn = query(
-        collection(db, 'familyResponses'),
-        where('ownerId', '==', currentUser.uid)
-      );
-      unsubOwn = onSnapshot(
-        qOwn,
-        (snap) => {
-          const items: FamilyResponse[] = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<FamilyResponse, 'id'>),
-          }));
-          setOwnResponses(items);
-        },
-        (err) => {
+        const params = new URLSearchParams(window.location.search);
+        const urlCode = (params.get('code') || '').trim().toUpperCase();
+        const candidateCode = urlCode || getSavedInviteCode();
+
+        if (candidateCode) {
           try {
-            handleFirestoreError(err, OperationType.LIST, 'familyResponses');
+            const verified = await verifyInviteCode(candidateCode);
+            if (!cancelled && verified.valid) {
+              setInviteCode(verified.inviteCode);
+              saveInviteCode(verified.inviteCode);
+              await loadResponses({ inviteCode: verified.inviteCode });
+            }
           } catch {
-            // surfaced via toast in shared listener if needed
+            if (!cancelled && urlCode) {
+              setInviteError('That invite link appears to be outdated or invalid.');
+            }
+            clearInviteCode();
           }
         }
-      );
-
-      // Trip overview settings
-      const settingsRef = doc(db, 'tripSettings', TRIP_SETTINGS_DOC_ID);
-      unsubSettings = onSnapshot(
-        settingsRef,
-        (snap) => {
-          if (snap.exists()) {
-            setTripSettings(snap.data() as TripSettings);
-          } else {
-            setTripSettings(null);
-          }
-        },
-        (err) => {
-          try {
-            handleFirestoreError(err, OperationType.GET, `tripSettings/${TRIP_SETTINGS_DOC_ID}`);
-          } catch {
-            // keep defaults if settings can't be read
-          }
-        }
-      );
-    });
-
+      } catch {
+        // fallback gracefully
+      } finally {
+        if (!cancelled) setBootLoading(false);
+      }
+    }
+    boot();
     return () => {
-      unsubAuth();
-      unsubShared?.();
-      unsubOwn?.();
-      unsubSettings?.();
+      cancelled = true;
     };
-  }, []);
+  }, [loadResponses]);
 
-  // Merge shared + own responses by document id
-  const allResponses = useMemo(() => {
-    const map = new Map<string, FamilyResponse>();
-    for (const r of sharedResponses) map.set(r.id, r);
-    for (const r of ownResponses) map.set(r.id, r);
-    return [...map.values()].sort((a, b) => a.familyName.localeCompare(b.familyName));
-  }, [sharedResponses, ownResponses]);
-
-  const effectiveSettings = tripSettings ?? {
-    ...DEFAULT_TRIP_SETTINGS,
-    ownerId: user?.uid ?? '',
-    updatedAt: '',
+  const handleVerifyInvite = async (code: string) => {
+    setVerifyingInvite(true);
+    setInviteError(null);
+    try {
+      const res = await verifyInviteCode(code);
+      if (res.valid) {
+        setInviteCode(res.inviteCode);
+        saveInviteCode(res.inviteCode);
+        await loadResponses({ inviteCode: res.inviteCode });
+      }
+    } catch (err) {
+      setInviteError(err instanceof Error ? err.message : 'Invalid invite code.');
+    } finally {
+      setVerifyingInvite(false);
+    }
   };
 
-  const canEditSettings = Boolean(user && (!tripSettings || tripSettings.ownerId === user.uid));
+  const handleOrganizerAuthSubmit = async (username: string, password: string) => {
+    const res = trip.organizerConfigured
+      ? await loginOrganizer(username, password)
+      : await setupOrganizer(username, password);
+    saveOrganizerToken(res.sessionToken);
+    setSessionToken(res.sessionToken);
+    setOrganizerSettings(res.settings);
+    setInviteCode(res.settings.inviteCode);
+    saveInviteCode(res.settings.inviteCode);
+    setTrip({
+      title: res.settings.title,
+      subtitle: res.settings.subtitle,
+      targetWindowLabel: res.settings.targetWindowLabel,
+      rsvpDeadline: res.settings.rsvpDeadline,
+      hasInviteCode: true,
+      organizerConfigured: true,
+    });
+    await loadResponses({ sessionToken: res.sessionToken });
+    setToast({
+      type: 'success',
+      text: trip.organizerConfigured
+        ? 'Signed in as organizer.'
+        : `Organizer account created! Share invite code ${res.settings.inviteCode} with family.`,
+    });
+  };
 
-  const ensureSignedIn = async (): Promise<User | null> => {
-    if (auth.currentUser) return auth.currentUser;
-    if (isEmbeddedFrame()) {
-      setAuthPopupHint(true);
-    }
-    try {
-      const signedIn = await signInWithGooglePopup();
-      setAuthPopupHint(false);
-      return signedIn;
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code ?? '';
-      if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request' ||
-        code === 'auth/unauthorized-domain'
-      ) {
-        setAuthPopupHint(true);
-      }
-      setToast({
-        type: 'error',
-        text: 'Sign-in was interrupted. Please try again or open in a new browser tab.',
-      });
-      return null;
-    }
+  const handleOrganizerLogout = async () => {
+    await logoutOrganizer(sessionToken);
+    clearOrganizerToken();
+    setSessionToken('');
+    setOrganizerSettings(null);
+    setToast({ type: 'success', text: 'Signed out of organizer mode.' });
+  };
+
+  const handleLeaveInvite = () => {
+    clearInviteCode();
+    setInviteCode('');
+    setResponses([]);
+    setEditingResponse(null);
+    setActiveTab('form');
   };
 
   const handleSubmitForm = async (data: FamilyResponseInput, editingId: string | null) => {
     setSubmitting(true);
     try {
-      const activeUser = await ensureSignedIn();
-      if (!activeUser) return;
-
-      const now = new Date().toISOString();
+      const authOpts = {
+        inviteCode,
+        sessionToken: isOrganizer ? sessionToken : undefined,
+      };
       if (editingId) {
-        const ref = doc(db, 'familyResponses', editingId);
-        try {
-          await updateDoc(ref, {
-            ...data,
-            updatedAt: now,
-          });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `familyResponses/${editingId}`);
-        }
-        setToast({ type: 'success', text: `Updated ${data.familyName}'s requirements!` });
+        const updated = await updateResponse(editingId, data, {
+          ...authOpts,
+          editToken: editTokens[editingId],
+        });
+        setResponses((prev) =>
+          prev
+            .map((r) => (r.id === updated.id ? updated : r))
+            .sort((a, b) => a.familyName.localeCompare(b.familyName))
+        );
+        setToast({ type: 'success', text: `Updated ${updated.familyName}'s requirements!` });
       } else {
-        const payload = {
-          ...data,
-          ownerId: activeUser.uid,
-          createdAt: now,
-          updatedAt: now,
-        };
-        try {
-          await addDoc(collection(db, 'familyResponses'), payload);
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, 'familyResponses');
-        }
+        const created = await createResponse(data, authOpts);
+        saveEditToken(created.response.id, created.editToken);
+        setEditTokens(getEditTokens());
+        setResponses((prev) =>
+          [...prev, created.response].sort((a, b) => a.familyName.localeCompare(b.familyName))
+        );
         setToast({
           type: 'success',
-          text: `Saved ${data.familyName}'s requirements! You can view everyone on the Responses tab.`,
+          text: `Saved ${created.response.familyName}'s requirements!`,
         });
       }
 
       setEditingResponse(null);
       setActiveTab('dashboard');
-    } catch {
+    } catch (err) {
       setToast({
         type: 'error',
-        text: 'Could not save your response. Please check your entries and try again.',
+        text: err instanceof Error ? err.message : 'Could not save your response.',
       });
     } finally {
       setSubmitting(false);
@@ -258,85 +253,106 @@ export default function App() {
     );
     if (!confirmed) return;
     try {
-      await deleteDoc(doc(db, 'familyResponses', response.id));
+      await deleteResponse(response.id, {
+        inviteCode,
+        editToken: editTokens[response.id],
+        sessionToken: isOrganizer ? sessionToken : undefined,
+      });
+      removeEditToken(response.id);
+      setEditTokens(getEditTokens());
+      setResponses((prev) => prev.filter((r) => r.id !== response.id));
       if (editingResponse?.id === response.id) setEditingResponse(null);
       setToast({ type: 'success', text: `Removed ${response.familyName}.` });
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.DELETE, `familyResponses/${response.id}`);
-      } catch {
-        setToast({ type: 'error', text: 'Could not delete this response.' });
-      }
+      setToast({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not delete this response.',
+      });
     }
   };
 
-  const handleSaveTripSettings = async (
-    next: Omit<TripSettings, 'ownerId' | 'updatedAt'>
-  ) => {
-    const activeUser = await ensureSignedIn();
-    if (!activeUser) return;
-    const ref = doc(db, 'tripSettings', TRIP_SETTINGS_DOC_ID);
-    const payload: TripSettings = {
-      ...next,
-      ownerId: tripSettings?.ownerId || activeUser.uid,
-      updatedAt: new Date().toISOString(),
-    };
-    try {
-      await setDoc(ref, payload);
-      setToast({ type: 'success', text: 'Trip details updated.' });
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.WRITE, `tripSettings/${TRIP_SETTINGS_DOC_ID}`);
-      } catch {
-        setToast({ type: 'error', text: 'Only the trip organizer can edit these settings.' });
-      }
-    }
+  const handleSaveSettings = async (next: {
+    title: string;
+    subtitle: string;
+    targetWindowLabel: string;
+    rsvpDeadline: string;
+    inviteCode: string;
+  }) => {
+    const updated = await saveOrganizerSettings(sessionToken, next);
+    setOrganizerSettings(updated);
+    setInviteCode(updated.inviteCode);
+    saveInviteCode(updated.inviteCode);
+    setTrip({
+      title: updated.title,
+      subtitle: updated.subtitle,
+      targetWindowLabel: updated.targetWindowLabel,
+      rsvpDeadline: updated.rsvpDeadline,
+      hasInviteCode: true,
+      organizerConfigured: true,
+    });
+    setToast({ type: 'success', text: 'Trip settings and invite code saved.' });
   };
 
   const handleCopyHeroLink = async () => {
+    const url = `${window.location.origin}${window.location.pathname}?code=${encodeURIComponent(
+      inviteCode
+    )}`;
     try {
-      await navigator.clipboard.writeText(window.location.origin + window.location.pathname);
+      await navigator.clipboard.writeText(url);
       setCopiedHero(true);
       setTimeout(() => setCopiedHero(false), 2200);
     } catch {
-      window.prompt('Copy this link to share with family:', window.location.href);
+      window.prompt('Copy this unique invite link for family members:', url);
     }
   };
 
-  const standaloneHref = typeof window !== 'undefined' ? window.location.href : '#';
+  if (bootLoading) {
+    return (
+      <div className="min-h-screen bg-cream flex items-center justify-center text-sm text-slate">
+        Loading trip planner…
+      </div>
+    );
+  }
+
+  if (!inviteCode && !isOrganizer) {
+    return (
+      <>
+        <InviteGate
+          title={trip.title}
+          subtitle={trip.subtitle}
+          targetWindowLabel={trip.targetWindowLabel}
+          organizerConfigured={trip.organizerConfigured}
+          onVerify={handleVerifyInvite}
+          onOpenOrganizerAuth={() => setOrganizerAuthOpen(true)}
+          verifying={verifyingInvite}
+          error={inviteError}
+        />
+        <OrganizerAuthModal
+          open={organizerAuthOpen}
+          isSetupMode={!trip.organizerConfigured}
+          onClose={() => setOrganizerAuthOpen(false)}
+          onSubmit={handleOrganizerAuthSubmit}
+        />
+      </>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-cream text-ink flex flex-col">
       <Header
-        title={effectiveSettings.title}
-        targetWindowLabel={effectiveSettings.targetWindowLabel}
+        title={trip.title}
+        targetWindowLabel={trip.targetWindowLabel}
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        user={user}
-        onSignIn={ensureSignedIn}
-        onSignOut={async () => {
-          await signOutUser();
-          setEditingResponse(null);
-        }}
+        inviteCode={inviteCode}
+        isOrganizer={isOrganizer}
+        organizerConfigured={trip.organizerConfigured}
+        onOpenOrganizerAuth={() => setOrganizerAuthOpen(true)}
+        onOrganizerLogout={handleOrganizerLogout}
+        onLeaveInvite={handleLeaveInvite}
         onOpenSettings={() => setSettingsOpen(true)}
-        responseCount={allResponses.length}
-        canEditSettings={canEditSettings}
+        responseCount={responses.length}
       />
-
-      {authPopupHint && (
-        <div className="border-b border-amber/30 bg-amber-light px-4 py-2.5 text-center text-xs text-ink no-print">
-          Sign-in popups may be blocked in embedded previews.{' '}
-          <a
-            href={standaloneHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 font-semibold text-terracotta underline"
-          >
-            Open in Browser to Sign In
-            <ExternalLink className="h-3 w-3" />
-          </a>
-        </div>
-      )}
 
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 no-print">
@@ -361,22 +377,21 @@ export default function App() {
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
         {activeTab === 'form' && (
           <div className="space-y-6">
-            {/* Editorial Welcome Hero */}
             <section className="rounded-3xl border border-sand bg-gradient-to-br from-white via-cream to-[#F4EBE0] p-6 sm:p-9">
               <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
                 <div className="max-w-2xl">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-terracotta/10 px-3 py-1 text-xs font-semibold text-terracotta">
                     <Calendar className="h-3.5 w-3.5" />
-                    {effectiveSettings.targetWindowLabel}
-                    {effectiveSettings.rsvpDeadline
-                      ? ` · Please reply by ${formatShortDate(effectiveSettings.rsvpDeadline)}`
+                    {trip.targetWindowLabel}
+                    {trip.rsvpDeadline
+                      ? ` · Please reply by ${formatShortDate(trip.rsvpDeadline)}`
                       : ''}
                   </span>
                   <h2 className="mt-3 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-ink">
-                    {effectiveSettings.title}
+                    {trip.title}
                   </h2>
                   <p className="mt-2.5 text-sm sm:text-base leading-relaxed text-slate">
-                    {effectiveSettings.subtitle}
+                    {trip.subtitle}
                   </p>
                 </div>
 
@@ -398,16 +413,15 @@ export default function App() {
               onSubmit={handleSubmitForm}
               submitting={submitting}
               onResetNew={() => setEditingResponse(null)}
-              isSignedIn={Boolean(user)}
             />
           </div>
         )}
 
         {activeTab === 'dashboard' && (
           <Dashboard
-            responses={allResponses}
-            currentUserId={authReady ? user?.uid ?? null : null}
-            onSignIn={ensureSignedIn}
+            responses={responses}
+            editTokens={editTokens}
+            isOrganizer={isOrganizer}
             onEdit={(resp) => {
               setEditingResponse(resp);
               setActiveTab('form');
@@ -418,24 +432,25 @@ export default function App() {
             loading={loadingResponses}
           />
         )}
-
-        {activeTab === 'guides' && <DestinationsGuide />}
       </main>
 
       <footer className="border-t border-sand/70 py-5 text-center text-xs text-slate no-print">
-        Extended Family Trip Planner · Share the link above to gather everyone's schedule and needs.
+        Extended Family Trip Planner · Share your unique invite link to gather everyone's dates
+        and needs.
       </footer>
+
+      <OrganizerAuthModal
+        open={organizerAuthOpen}
+        isSetupMode={!trip.organizerConfigured}
+        onClose={() => setOrganizerAuthOpen(false)}
+        onSubmit={handleOrganizerAuthSubmit}
+      />
 
       <TripSettingsModal
         open={settingsOpen}
-        settings={{
-          title: effectiveSettings.title,
-          subtitle: effectiveSettings.subtitle,
-          targetWindowLabel: effectiveSettings.targetWindowLabel,
-          rsvpDeadline: effectiveSettings.rsvpDeadline,
-        }}
+        settings={organizerSettings}
         onClose={() => setSettingsOpen(false)}
-        onSave={handleSaveTripSettings}
+        onSave={handleSaveSettings}
       />
     </div>
   );
